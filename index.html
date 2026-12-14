@@ -98,12 +98,7 @@ const inp='w-full rounded-2xl border border-sage-200 bg-white px-4 py-2.5 outlin
 const btn='rounded-full px-5 py-2 font-medium transition ';
 const pri=btn+'bg-sage-600 text-white hover:bg-sage-700', sec=btn+'bg-sage-100 text-sage-700 hover:bg-sage-200';
 
-function seed(){const t=new Date(),d=n=>{const x=new Date(t.getFullYear(),t.getMonth(),n);return iso(x)};
- const c=[{id:'c1',name:'נועה כהן',phone:'050-1234567',notes:'חרדה חברתית, טיפול CBT'},{id:'c2',name:'דניאל לוי',phone:'052-7654321',notes:'התמודדות עם אבל'},{id:'c3',name:'מיכל אברהם',phone:'054-1112233',notes:'קשיי שינה ולחץ בעבודה'}];
- const h=Math.min(Math.max(t.getHours()+1,9),21);
- const a=[{id:'a1',client:'c1',date:d(3),start:'10:00',end:'10:50',status:'התקיים',label:''},{id:'a2',client:'c2',date:d(8),start:'16:00',end:'16:50',status:'התקיים',label:''},{id:'a3',client:'c3',date:d(15),start:'12:00',end:'12:50',status:'מתוכנן',label:'פגישת היכרות'},{id:'a4',client:'c1',date:iso(t),start:`${pad(h)}:00`,end:`${pad(h)}:50`,status:'מתוכנן',label:''},{id:'a5',client:'c2',date:d(25),start:'17:00',end:'17:50',status:'מתוכנן',label:''}];
- const s={a1:{free:'',sec:{obs:'מטופלת ערנית, קשר עין טוב.',main:'דיווחה על חרדה לקראת אירועים חברתיים בעבודה.',int:'תרגול נשימות, זיהוי מחשבות אוטומטיות.',next:'מטלת בית: יומן מחשבות.'}},a2:{free:'המטופל שיתף בגעגוע ובתחושת אשמה. נבנתה בריתות טיפולית.',sec:{obs:'',main:'',int:'',next:''}}};
- return{clients:c,appts:a,sums:s,notif:{on:false,lead:15},key:'',demo:true,notified:{}}}
+function seed(){return{clients:[],appts:[],sums:{},notif:{on:false,lead:15},key:'',demo:false,notified:{}}}
 function load(){let d;try{const r=localStorage.getItem(LS);if(r)d=JSON.parse(r)}catch(e){}d=d||seed();d.clients=assignPatientColors(d.clients);d.gcid=DEF_CID;return d}
 
 function Modal({title,onClose,children,wide,id}){return <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/30 p-4 noprint-bg" onMouseDown={e=>e.target===e.currentTarget&&onClose()}>
@@ -333,7 +328,7 @@ function Settings({db,up,setDb,toast,sync,connect,onClose}){const fr=useRef(),[n
    <div className="flex items-center gap-2 flex-wrap"><button className={pri} disabled={!db.gcid} onClick={()=>connect()}>התחברות ל-Drive</button><span className="text-sm">{{off:'לא מחובר',connecting:'מתחבר…',ok:'מחובר · נשמר '+(sync.m||''),saving:'שומר…',err:'שגיאה: '+(sync.m||'')}[sync.s]}</span></div>
    <p className="text-xs text-slate-500">נוצר קובץ {GN} ב-Drive שלך, ומתעדכן אוטומטית בכל שינוי. מפתח Gemini והסיסמה אינם נשמרים בו.</p></div>
   <div className="flex gap-2"><input type="password" className={inp} placeholder="סיסמה חדשה לכניסה" value={np} onChange={e=>setNp(e.target.value)}/><button className={sec+' shrink-0'} disabled={np.length<4} onClick={async()=>{try{localStorage.setItem('tp_pw',await H(np))}catch(e){}setNp('');toast('הסיסמה עודכנה',false)}}>עדכון סיסמה</button></div>
-  {db.demo&&<button className={btn+'bg-rose-50 text-rose-600'} onClick={()=>confirm('למחוק את כל נתוני הדוגמה?')&&(setDb({clients:[],appts:[],sums:{},notif:db.notif,key:db.key,gcid:db.gcid,demo:false,notified:{}}),onClose())}>מחק נתוני הדוגמה והתחל נקי</button>}</div></Modal>}
+  </div></Modal>}
 
 ReactDOM.createRoot(document.getElementById('root')).render(<Gate/>);
 </script>
