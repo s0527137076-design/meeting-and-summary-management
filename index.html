@@ -79,7 +79,7 @@ function seed(){const t=new Date(),d=n=>{const x=new Date(t.getFullYear(),t.getM
  const a=[{id:'a1',client:'c1',date:d(3),start:'10:00',end:'10:50',status:'התקיים',label:''},{id:'a2',client:'c2',date:d(8),start:'16:00',end:'16:50',status:'התקיים',label:''},{id:'a3',client:'c3',date:d(15),start:'12:00',end:'12:50',status:'מתוכנן',label:'פגישת היכרות'},{id:'a4',client:'c1',date:iso(t),start:`${pad(h)}:00`,end:`${pad(h)}:50`,status:'מתוכנן',label:''},{id:'a5',client:'c2',date:d(25),start:'17:00',end:'17:50',status:'מתוכנן',label:''}];
  const s={a1:{free:'',sec:{obs:'מטופלת ערנית, קשר עין טוב.',main:'דיווחה על חרדה לקראת אירועים חברתיים בעבודה.',int:'תרגול נשימות, זיהוי מחשבות אוטומטיות.',next:'מטלת בית: יומן מחשבות.'}},a2:{free:'המטופל שיתף בגעגוע ובתחושת אשמה. נבנתה בריתות טיפולית.',sec:{obs:'',main:'',int:'',next:''}}};
  return{clients:c,appts:a,sums:s,notif:{on:false,lead:15},key:'',demo:true,notified:{}}}
-function load(){let d;try{const r=localStorage.getItem(LS);if(r)d=JSON.parse(r)}catch(e){}d=d||seed();if(!d.gcid)d.gcid=DEF_CID;return d}
+function load(){let d;try{const r=localStorage.getItem(LS);if(r)d=JSON.parse(r)}catch(e){}d=d||seed();d.gcid=DEF_CID;return d}
 
 function Modal({title,onClose,children,wide,id}){return <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/30 p-4 noprint-bg" onMouseDown={e=>e.target===e.currentTarget&&onClose()}>
  <div id={id} className={`soft bg-white rounded-3xl p-6 w-full max-h-[92vh] overflow-auto ${wide?'max-w-5xl':'max-w-lg'}`}>
@@ -241,12 +241,12 @@ function Sums({db,setModal,cname}){const E={q:'',client:'',month:'',date:''},[f,
 
 function Settings({db,up,setDb,toast,sync,connect,onClose}){const fr=useRef(),[np,setNp]=useState('');
  const exp=()=>{const b=new Blob([JSON.stringify(db,null,1)],{type:'application/json'}),a=document.createElement('a'),n=new Date();a.href=URL.createObjectURL(b);a.download=`backup-${iso(n)}-${pad(n.getHours())}${pad(n.getMinutes())}.json`;a.click()};
- const imp=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.clients||!d.appts)throw 0;setDb({gcid:DEF_CID,...d});toast('הנתונים שוחזרו',false);onClose()}catch(x){alert('קובץ הגיבוי אינו תקין')}};r.readAsText(f)};
+ const imp=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.clients||!d.appts)throw 0;setDb({...d,gcid:DEF_CID});toast('הנתונים שוחזרו',false);onClose()}catch(x){alert('קובץ הגיבוי אינו תקין')}};r.readAsText(f)};
  return <Modal title="הגדרות וגיבוי" onClose={onClose}><div className="space-y-4">
   <div><label className="text-sm font-medium">מפתח Gemini API (נשמר בדפדפן בלבד)</label><input type="password" dir="ltr" className={inp} value={db.key} onChange={e=>up({key:e.target.value.trim()})} placeholder="AIza…"/></div>
   <div className="flex flex-wrap gap-2"><button className={pri} onClick={exp}>ייצוא גיבוי (JSON)</button><button className={sec} onClick={()=>fr.current.click()}>שחזור מגיבוי (JSON)</button><input ref={fr} type="file" accept=".json" hidden onChange={imp}/></div>
   <div className="rounded-2xl bg-sage-50 p-4 space-y-2"><div className="font-medium text-sage-700">סנכרון אוטומטי ל-Google Drive</div>
-   <input dir="ltr" className={inp} placeholder="Google OAuth Client ID" value={db.gcid||''} onChange={e=>up({gcid:e.target.value.trim()})}/>
+   
    <div className="flex items-center gap-2 flex-wrap"><button className={pri} disabled={!db.gcid} onClick={()=>connect()}>התחברות ל-Drive</button><span className="text-sm">{{off:'לא מחובר',connecting:'מתחבר…',ok:'מחובר · נשמר '+(sync.m||''),saving:'שומר…',err:'שגיאה: '+(sync.m||'')}[sync.s]}</span></div>
    <p className="text-xs text-slate-500">נוצר קובץ {GN} ב-Drive שלך, ומתעדכן אוטומטית בכל שינוי. מפתח Gemini והסיסמה אינם נשמרים בו.</p></div>
   <div className="flex gap-2"><input type="password" className={inp} placeholder="סיסמה חדשה לכניסה" value={np} onChange={e=>setNp(e.target.value)}/><button className={sec+' shrink-0'} disabled={np.length<4} onClick={async()=>{try{localStorage.setItem('tp_pw',await H(np))}catch(e){}setNp('');toast('הסיסמה עודכנה',false)}}>עדכון סיסמה</button></div>
