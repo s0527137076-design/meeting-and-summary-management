@@ -134,6 +134,34 @@ async function updateClinic(t,current,data){
  try{const latest=await driveRead(t,b.id);if(latest.body?.pending?.forWrite===write)await driveWrite(t,BNAME,{...staged,previous:pending,pending:null},b.id,{},latest.etag)}catch(e){return {version:result.version,previous:pending,cleanupPending:true}}
  return {version:result.version,previous:pending}
 }
+
+const WFOLDER='קבצי גיבוי מאובטחים',WTAG='clinicWeekly',WKEEP=30*24*60*60*1000;
+const weekId=d=>{const t=new Date(d);t.setHours(0,0,0,0);t.setDate(t.getDate()-t.getDay());return iso(t)};
+async function weeklyFolder(t){
+ const list=await driveList(t,{q:`trashed=false and mimeType='application/vnd.google-apps.folder' and name='${WFOLDER.replace(/'/g,"\\'")}' and appProperties has { key='clinicBackupFolder' and value='1' }`},'id');
+ if(list.length>1)throw problem('נמצאו כמה תיקיות בשם קבצי גיבוי מאובטחים. העותק השבועי לא בוצע.');
+ if(list.length===1)return list[0].id;
+ const j=await (await driveResponse(`${GU}drive/v3/files?fields=id`,t,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:WFOLDER,mimeType:'application/vnd.google-apps.folder',appProperties:{clinicBackupFolder:'1'}})})).json();
+ if(!j.id)throw problem('לא ניתן לאמת יצירת תיקיית הגיבוי.');
+ return j.id
+}
+async function weeklyMaintenance(t,mainId,data){
+ if(!record(data)||!Array.isArray(data.clients)||!Array.isArray(data.appts))throw problem('נתונים לא תקינים. העותק השבועי לא בוצע.');
+ const run=async()=>{
+  const folder=await weeklyFolder(t),wname=`therapy-practice-weekly-${weekId(Date.now())}.json`,tag=mainId.replace(/'/g,"\\'");
+  const dup=await driveList(t,{q:`trashed=false and name='${wname.replace(/'/g,"\\'")}' and '${folder}' in parents and appProperties has { key='${WTAG}' and value='${tag}' }`},'id');
+  if(dup.length>1)throw problem('נמצאו כמה עותקים שבועיים לאותו שבוע. לא בוצעה כתיבה.');
+  if(!dup.length){const r=await driveWrite(t,wname,{...synced(data),ts:Date.now()},null,{parents:[folder],appProperties:{[WTAG]:mainId}});if(!r.id||!r.version)throw problem('לא ניתן לאמת יצירת העותק השבועי.')}
+  const list=await driveList(t,{q:`trashed=false and '${folder}' in parents and appProperties has { key='${WTAG}' and value='${tag}' }`},'id,createdTime');
+  const now=Date.now();
+  for(const f of list){const created=f.createdTime?new Date(f.createdTime).getTime():NaN;
+   if(!Number.isFinite(created))throw problem('לא ניתן לוודא את גיל העותק השבועי.');
+   if(now-created>=WKEEP){const j=await (await driveResponse(`${GU}drive/v3/files/${idPart(f.id)}?fields=id,trashed`,t,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})})).json();if(j.trashed!==true)throw problem('לא ניתן לאמת העברה של עותק שבועי לסל.')}}
+ };
+ if(navigator.locks)return navigator.locks.request('clinicDrive:'+mainId,run);
+ return run()
+}
+
 function Gate(){const g=()=>{try{return localStorage.getItem('tp_pw')}catch(e){return null}};
  const [st,setSt]=useState(()=>g()?'lock':'setup'),[p,setP]=useState(''),[p2,setP2]=useState(''),[err,setErr]=useState('');
  const [ack,setAck]=useState(()=>{try{return localStorage.getItem('tp_privacy')==='1'}catch(e){return false}});
@@ -192,10 +220,12 @@ function App({onLock}){
     localStorage.setItem('tp_sync','1');
     const prev=previousFor(await getBackup(t,f.id),remote.body);if(!active.current)return;
     linked.current={id:f.id,version:remote.version,tag:signature(remote.data)};showPrevious(prev);
+    try{await weeklyMaintenance(t,f.id,remote.data)}catch(e){toast('העותק השבועי נכשל: '+(e.message||''),false)}
    }else{
     const data=dbRef.current,tag=signature(data),r=await driveWrite(t,GN,{...synced(data),ts:Date.now(),driveWrite:crypto.randomUUID()});
     if(!r.id||!r.version)throw problem('לא ניתן לאמת יצירת קובץ ב-Drive.');
     localStorage.setItem(META,JSON.stringify({id:r.id}));if(!active.current)return;linked.current={id:r.id,version:r.version,tag};
+    try{await weeklyMaintenance(t,r.id,synced(data))}catch(e){toast('העותק השבועי נכשל: '+(e.message||''),false)}
    }
    localStorage.setItem('tp_sync','1');ok();
   }catch(e){linked.current=null;fail(e)}finally{busy.current=false}
@@ -215,6 +245,7 @@ function App({onLock}){
    if(!active.current||linked.current!==current)return;
    if(restoring){keep(dbRef.current,desired);fromDrive(desired)}
    linked.current={id:current.id,version:result.version,tag:signature(desired)};showPrevious(result.previous);
+   try{await weeklyMaintenance(t,current.id,synced(desired))}catch(e){toast('העותק השבועי נכשל: '+(e.message||''),false)}
    ok(new Date().toLocaleTimeString('he-IL'));
   }catch(e){linked.current=null;fail(e)}finally{busy.current=false}
  };
