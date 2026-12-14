@@ -183,6 +183,7 @@ const inp='w-full rounded-2xl border border-sage-200 bg-white px-4 py-2.5 outlin
 const btn='rounded-full px-5 py-2 font-medium transition ';
 const pri=btn+'bg-sage-600 text-white hover:bg-sage-700', sec=btn+'bg-sage-100 text-sage-700 hover:bg-sage-200';
 
+const isEmpty=d=>!((d.clients||[]).length||(d.appts||[]).length||Object.keys(d.sums||{}).length);
 function seed(){return{clients:[],appts:[],sums:{},notif:{on:false,lead:15},key:'',demo:false,notified:{}}}
 function load(){let d;try{const r=localStorage.getItem(LS);if(r)d=JSON.parse(r)}catch(e){}d=d||seed();d.clients=assignPatientColors(d.clients);d.gcid=DEF_CID;return d}
 
@@ -207,7 +208,7 @@ function App({onLock}){
   // Do not replace the visible local journal unless it can also be stored locally.
   localStorage.setItem(LS,JSON.stringify(next));dbRef.current=next;renderDb(next)
  }
- const connect=async()=>{
+ const connect=async(mode='drive')=>{let push=false;
   if(busy.current||!dbRef.current.gcid)return;busy.current=true;clearTimeout(timer.current);linked.current=null;showPrevious(null);showSync({s:'connecting',m:''});
   try{
    const t=await gAuth(dbRef.current.gcid);if(!active.current)return;
@@ -216,7 +217,7 @@ function App({onLock}){
    if(!active.current)return;
    if(f){const remote=await readMain(t,f.id);
     if(!active.current)return;
-    keep(dbRef.current,remote.data);localStorage.setItem(META,JSON.stringify({id:f.id}));fromDrive(remote.data);
+    if(mode==='local'){if(isEmpty(dbRef.current)&&!isEmpty(remote.data))throw problem('הנתונים בדפדפן ריקים, ולכן לא נשלחו ל-Drive כדי לא למחוק את הנתונים הקיימים שם.');push=true;localStorage.setItem(META,JSON.stringify({id:f.id}))}else{keep(dbRef.current,remote.data);localStorage.setItem(META,JSON.stringify({id:f.id}));fromDrive(remote.data)}
     localStorage.setItem('tp_sync','1');
     const prev=previousFor(await getBackup(t,f.id),remote.body);if(!active.current)return;
     linked.current={id:f.id,version:remote.version,tag:signature(remote.data)};showPrevious(prev);
@@ -227,7 +228,7 @@ function App({onLock}){
     localStorage.setItem(META,JSON.stringify({id:r.id}));if(!active.current)return;linked.current={id:r.id,version:r.version,tag};
     try{await weeklyMaintenance(t,r.id,synced(data))}catch(e){toast('העותק השבועי נכשל: '+(e.message||''),false)}
    }
-   localStorage.setItem('tp_sync','1');ok();
+   localStorage.setItem('tp_sync','1');ok();if(push)setTimeout(()=>saveDrive(),0);
   }catch(e){linked.current=null;fail(e)}finally{busy.current=false}
  };
  const saveDrive=async restoring=>{
@@ -468,7 +469,7 @@ function Settings({db,up,setDb,toast,sync,connect,previous,restore,localCopies,o
   <div className="flex flex-wrap gap-2"><button className={pri} onClick={exp}>ייצוא גיבוי (JSON)</button><button className={sec} onClick={()=>fr.current.click()}>שחזור מגיבוי (JSON)</button><input ref={fr} type="file" accept=".json" hidden onChange={imp}/></div>
   <div className="rounded-2xl bg-sage-50 p-4 space-y-2"><div className="font-medium text-sage-700">סנכרון אוטומטי ל-Google Drive</div>
    
-   <div className="flex items-center gap-2 flex-wrap"><button className={pri} disabled={!db.gcid||sync.s==='connecting'||sync.s==='saving'} onClick={()=>connect()}>התחברות ל-Drive</button><span className="text-sm">{{off:'לא מחובר',connecting:'מתחבר…',ok:sync.m?'מחובר · נשמר '+sync.m:'מחובר',saving:'שומר…',err:'שגיאה: '+(sync.m||'')}[sync.s]}</span></div>
+   <div className="flex items-center gap-2 flex-wrap"><button className={pri} disabled={!db.gcid||sync.s==='connecting'||sync.s==='saving'} onClick={()=>(isEmpty(db)||confirm('לטעון את הנתונים מ-Drive ולהחליף את מה שמוצג בדפדפן? נתונים מקומיים שלא נשמרו ב-Drive יישמרו כעותק להורדה.'))&&connect('drive')}>טעינה מ-Drive</button><button className={sec} disabled={!db.gcid||sync.s==='connecting'||sync.s==='saving'} onClick={()=>confirm('לשמור את הנתונים שבדפדפן ל-Drive ולהחליף את מה שנמצא שם? הגרסה הקיימת ב-Drive תישמר תחילה כגיבוי לשחזור.')&&connect('local')}>שמירה ל-Drive מהדפדפן</button><span className="text-sm">{{off:'לא מחובר',connecting:'מתחבר…',ok:sync.m?'מחובר · נשמר '+sync.m:'מחובר',saving:'שומר…',err:'שגיאה: '+(sync.m||'')}[sync.s]}</span></div>
    <p className="text-xs text-slate-500">בחיבור נטען קובץ היומן הקיים. קובץ חדש נוצר רק אם לא נמצא קובץ קיים. שינויים ביומן נשמרים אוטומטית. מפתח Gemini והסיסמה אינם נשלחים ל-Drive.</p>
    {previous&&Date.now()<previous.at+PREV&&<div className="flex flex-wrap items-center gap-2"><button className={sec} disabled={sync.s!=='ok'} onClick={restore}>שחזור הגרסה הקודמת מ-Drive</button><span className="text-xs">זמינה עד {new Date(previous.at+PREV).toLocaleDateString('he-IL')}</span></div>}
    <p className="text-xs text-slate-500">הגרסה הקודמת זמינה לשחזור עד 30 יום או עד לשמירה הבאה.</p></div>
