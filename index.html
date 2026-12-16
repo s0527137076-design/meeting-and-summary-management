@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>יומן קליניקה</title>
+<title>אתר ניהול פגישות וסיכומים</title>
 <meta name="claude:search" content="אפליקציית ניהול קליניקה טיפולית בעברית: יומן חודשי עם תאריכים עבריים ולועזיים, רשימת מטופלים, וסיכומי פגישות עם עוזר כתיבה. עיצוב רך בגווני ירוק מרווה, בדומה למערכות ניהול טיפולים.">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;700&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
@@ -12,6 +12,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="sync.js"></script>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#648569">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -70,98 +71,21 @@ async function H(x){try{const b=await crypto.subtle.digest('SHA-256',new TextEnc
 async function notify(title,body){try{if(!('Notification' in window)||Notification.permission!=='granted')return false;const o={body,icon:'icon.svg',tag:'tp-'+title+body};const reg=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();if(reg&&reg.showNotification){await reg.showNotification(title,o);return true}new Notification(title,o);return true}catch(e){return false}}
 let gTok=null,gExp=0;
 const DEF_CID='532846340152-ud28ieoe2626b4u1t7iqgls9igi1kc6f.apps.googleusercontent.com';
-const GN='therapy-practice-data.json',GU='https://www.googleapis.com/';
+const GU='https://www.googleapis.com/';
 function gAuth(cid){return new Promise((res,rej)=>{if(gTok&&Date.now()<gExp)return res(gTok);if(!(window.google&&google.accounts))return rej(new Error('ספריית Google לא נטענה'));
  google.accounts.oauth2.initTokenClient({client_id:cid,scope:GU+'auth/drive.file',callback:r=>{if(r.error)return rej(new Error(r.error));gTok=r.access_token;gExp=Date.now()+(r.expires_in-60)*1000;res(gTok)},error_callback:e=>rej(new Error(e.type||'popup'))}).requestAccessToken({prompt:''})})}
-const PREV=30*24*60*60*1000, BNAME='therapy-practice-previous.json', META='tp_drive_state_v1', RECOVERY='tp_local_recovery_v1';
+const PREV=30*24*60*60*1000, META='tp_drive_state_v1', META2='tp_drive_state_v2', RECOVERY='tp_local_recovery_v1';
+const {stable,signature,synced,assertClinicData}=ClinicSync;
 const problem=message=>new Error(message);
 const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
-function synced(d){const {key,gcid,notified,ts,driveWrite,...data}=d;return data}
-function stable(x){return Array.isArray(x)?x.map(stable):record(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x}
-const signature=d=>JSON.stringify(stable(synced(d)));
-function clinicData(d){
- if(!record(d)||!Array.isArray(d.clients)||!d.clients.every(c=>record(c)&&typeof c.id==='string')||!Array.isArray(d.appts)||!d.appts.every(a=>record(a)&&typeof a.id==='string'&&typeof a.date==='string'&&typeof a.start==='string')||!record(d.sums)||!Object.values(d.sums).every(record)||!record(d.notif))throw problem('קובץ היומן ב-Drive אינו תקין. לא בוצעה כתיבה.');
- return {...synced(d),clients:assignPatientColors(d.clients)}
-}
 function localJson(k,fallback){const value=localStorage.getItem(k);return value?JSON.parse(value):fallback}
 function holdLocal(d,driveData){
  const tag=signature(d);if(tag===signature(seed())||tag===signature(driveData))return;
  const previous=localJson(RECOVERY,[]);if(!previous.some(item=>signature(item.data)===tag))localStorage.setItem(RECOVERY,JSON.stringify([...previous,{date:Date.now(),data:synced(d)}]));
 }
 function pruneCopies(){const all=localJson(RECOVERY,[]),kept=all.filter(x=>Date.now()-x.date<PREV);if(kept.length!==all.length)localStorage.setItem(RECOVERY,JSON.stringify(kept));return kept}
-async function driveResponse(u,t,o={}){
- const r=await fetch(u,{...o,headers:{Authorization:'Bearer '+t,...(o.headers||{})}});
- if(!r.ok)throw problem('Drive '+r.status);
- return r
-}
-async function driveList(t,q,fields,path='drive/v3/files',item='files'){
- let list=[],pageToken;do{const url=new URL(GU+path);url.search=new URLSearchParams({...q,pageSize:'100',fields:`nextPageToken,incompleteSearch,${item}(${fields})`,...(pageToken?{pageToken}:{})}).toString();
- if(item==='permissions')url.searchParams.set('fields',`nextPageToken,permissions(${fields})`);
- const r=await (await driveResponse(url,t)).json();if(r.incompleteSearch||!Array.isArray(r[item]))throw problem('לא ניתן להשלים בדיקה ב-Drive.');list.push(...r[item]);pageToken=r.nextPageToken}while(pageToken);return list
-}
-function only(list){if(list.length>1)throw problem('נמצאו כמה קובצי סנכרון מתאימים. לא בוצעה כתיבה.');return list[0]||null}
-const idPart=encodeURIComponent;
-async function driveMeta(t,id){const m=await (await driveResponse(`${GU}drive/v3/files/${idPart(id)}?fields=id,version,name,trashed`,t)).json();if(m.trashed||!m.version)throw problem('לא ניתן לאמת את גרסת הקובץ ב-Drive.');return m}
-async function driveRead(t,id){const r=await driveResponse(`${GU}drive/v3/files/${idPart(id)}?alt=media`,t);return {body:await r.json(),etag:r.headers.get('ETag')}}
-async function readMain(t,id){const before=await driveMeta(t,id),r=await driveRead(t,id),after=await driveMeta(t,id);if(before.version!==after.version||after.name!==GN)throw problem('קובץ היומן השתנה בזמן הטעינה. התחברו מחדש.');return {...r,version:after.version,data:clinicData(r.body)}}
-async function driveWrite(t,name,data,id,extra={},etag=null){
- if(id){const r=await driveResponse(`${GU}upload/drive/v3/files/${idPart(id)}?uploadType=media&fields=id,version`,t,{method:'PATCH',headers:{'Content-Type':'application/json',...(etag?{'If-Match':etag}:{})},body:JSON.stringify(data)});return r.json()}
- const boundary='tp_'+crypto.randomUUID(),meta=JSON.stringify({name,mimeType:'application/json',...extra});
- return (await driveResponse(`${GU}upload/drive/v3/files?uploadType=multipart&ignoreDefaultVisibility=true&fields=id,version`,t,{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body:`--${boundary}\r\nContent-Type: application/json\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(data)}\r\n--${boundary}--`})).json()
-}
-async function privateBackup(t,id){const p=await driveList(t,{},'type,role,deleted',`drive/v3/files/${idPart(id)}/permissions`,'permissions');if(p.length!==1||p[0].type!=='user'||p[0].role!=='owner'||p[0].deleted)throw problem('לא ניתן לאמת שקובץ הגיבוי פרטי. קובץ היומן לא עודכן.');}
-async function getBackup(t,id){
- const selected=only(await driveList(t,{q:`trashed=false and name='${BNAME}' and appProperties has { key='clinicMain' and value='${id.replace(/'/g,"\\'")}' }`},'id'));
- if(!selected)return null;await privateBackup(t,selected.id);const {body,etag}=await driveRead(t,selected.id);
- if(!record(body)||body.format!==1||body.main!==id)throw problem('קובץ הגיבוי ב-Drive אינו תקין.');return {id:selected.id,body,etag}
-}
-function previousFor(backup,body){
- const write=body.driveWrite||null,b=backup?.body;
- const found=[b?.pending,b?.previous].find(x=>x&&x.forWrite===write&&Number.isFinite(x.at)&&Date.now()<x.at+PREV);
- if(!found)return null;return {...found,data:clinicData(found.data)}
-}
-async function updateClinic(t,current,data){
- const old=await readMain(t,current.id);if(old.version!==current.version)throw problem('היומן ב-Drive השתנה במכשיר אחר. הנתונים המקומיים לא נשלחו. התחברו מחדש.');
- const backup=await getBackup(t,current.id),oldPrevious=previousFor(backup,old.body),write=crypto.randomUUID(),at=Date.now();
- const pending={forWrite:write,at,data:synced(old.body)},staged={format:1,main:current.id,previous:oldPrevious,pending};
- const b=backup||await driveWrite(t,BNAME,{format:1,main:current.id,previous:null,pending:null},null,{appProperties:{clinicMain:current.id}});
- if(!b.id)throw problem('לא ניתן לאמת את שמירת הגיבוי.');await privateBackup(t,b.id);
- await driveWrite(t,BNAME,staged,b.id,{},backup?.etag);
- const verified=await driveRead(t,b.id);if(JSON.stringify(stable(verified.body))!==JSON.stringify(stable(staged)))throw problem('לא ניתן לאמת את שמירת הגיבוי.');
- if((await driveMeta(t,current.id)).version!==old.version)throw problem('היומן ב-Drive השתנה במכשיר אחר. לא בוצעה דריסה.');
- const result=await driveWrite(t,GN,{...synced(data),ts:at,driveWrite:write},current.id,{},old.etag);
- if(!result.version||result.id!==current.id)throw problem('לא ניתן לאמת את השמירה. התחברו מחדש.');
- // The token makes the staged copy recoverable even if compaction fails or the tab closes.
- try{const latest=await driveRead(t,b.id);if(latest.body?.pending?.forWrite===write)await driveWrite(t,BNAME,{...staged,previous:pending,pending:null},b.id,{},latest.etag)}catch(e){return {version:result.version,previous:pending,cleanupPending:true}}
- return {version:result.version,previous:pending}
-}
-
-const WFOLDER='קבצי גיבוי מאובטחים',WTAG='clinicWeekly',WKEEP=30*24*60*60*1000;
-const weekId=d=>{const t=new Date(d);t.setHours(0,0,0,0);t.setDate(t.getDate()-t.getDay());return iso(t)};
-async function weeklyFolder(t){
- const list=await driveList(t,{q:`trashed=false and mimeType='application/vnd.google-apps.folder' and name='${WFOLDER.replace(/'/g,"\\'")}' and appProperties has { key='clinicBackupFolder' and value='1' }`},'id');
- if(list.length>1)throw problem('נמצאו כמה תיקיות בשם קבצי גיבוי מאובטחים. העותק השבועי לא בוצע.');
- if(list.length===1)return list[0].id;
- const j=await (await driveResponse(`${GU}drive/v3/files?fields=id`,t,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:WFOLDER,mimeType:'application/vnd.google-apps.folder',appProperties:{clinicBackupFolder:'1'}})})).json();
- if(!j.id)throw problem('לא ניתן לאמת יצירת תיקיית הגיבוי.');
- return j.id
-}
-async function weeklyMaintenance(t,mainId,data){
- if(!record(data)||!Array.isArray(data.clients)||!Array.isArray(data.appts))throw problem('נתונים לא תקינים. העותק השבועי לא בוצע.');
- const run=async()=>{
-  const folder=await weeklyFolder(t),wname=`therapy-practice-weekly-${weekId(Date.now())}.json`,tag=mainId.replace(/'/g,"\\'");
-  const dup=await driveList(t,{q:`trashed=false and name='${wname.replace(/'/g,"\\'")}' and '${folder}' in parents and appProperties has { key='${WTAG}' and value='${tag}' }`},'id');
-  if(dup.length>1)throw problem('נמצאו כמה עותקים שבועיים לאותו שבוע. לא בוצעה כתיבה.');
-  if(!dup.length){const r=await driveWrite(t,wname,{...synced(data),ts:Date.now()},null,{parents:[folder],appProperties:{[WTAG]:mainId}});if(!r.id||!r.version)throw problem('לא ניתן לאמת יצירת העותק השבועי.')}
-  const list=await driveList(t,{q:`trashed=false and '${folder}' in parents and appProperties has { key='${WTAG}' and value='${tag}' }`},'id,createdTime');
-  const now=Date.now();
-  for(const f of list){const created=f.createdTime?new Date(f.createdTime).getTime():NaN;
-   if(!Number.isFinite(created))throw problem('לא ניתן לוודא את גיל העותק השבועי.');
-   if(now-created>=WKEEP){const j=await (await driveResponse(`${GU}drive/v3/files/${idPart(f.id)}?fields=id,trashed`,t,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})})).json();if(j.trashed!==true)throw problem('לא ניתן לאמת העברה של עותק שבועי לסל.')}}
- };
- if(navigator.locks)return navigator.locks.request('clinicDrive:'+mainId,run);
- return run()
-}
+// הנוסח אושר על ידי המשתמש (17.12.26): "אונליין" היה תיקון אוטומטי, הכוונה "אופליין".
+const BANNER_OFFLINE_TEXT='עבודה במצב אופליין, יש שינויים שלא נשמרו, שמור לפני סגירה';
 
 function Gate(){const g=()=>{try{return localStorage.getItem('tp_pw')}catch(e){return null}};
  const [st,setSt]=useState(()=>g()?'lock':'setup'),[p,setP]=useState(''),[p2,setP2]=useState(''),[err,setErr]=useState('');
@@ -171,7 +95,7 @@ function Gate(){const g=()=>{try{return localStorage.getItem('tp_pw')}catch(e){r
   else if(await H(p)===g()){try{localStorage.setItem('tp_privacy','1')}catch(e){}setSt('open')}else setErr('סיסמה שגויה')};
  const ek=e=>e.key==='Enter'&&go();
  return <div className="min-h-screen flex items-center justify-center p-4"><div className="soft bg-white rounded-3xl p-8 w-full max-w-sm space-y-4 text-center">
-  <div className="text-3xl">🌿</div><h1 className="text-xl font-bold text-sage-700">{st==='setup'?'הגדרת סיסמת כניסה':'יומן קליניקה — כניסה'}</h1>
+  <div className="text-3xl">🌿</div><h1 className="text-xl font-bold text-sage-700">{st==='setup'?'הגדרת סיסמת כניסה':'אתר ניהול פגישות וסיכומים — כניסה'}</h1>
   <input type="password" autoFocus className={inp} placeholder="סיסמה" value={p} onChange={e=>{setP(e.target.value);setErr('')}} onKeyDown={ek}/>
   {st==='setup'&&<input type="password" className={inp} placeholder="אימות סיסמה" value={p2} onChange={e=>{setP2(e.target.value);setErr('')}} onKeyDown={ek}/>}
   <label className="flex items-start gap-2 text-right text-sm text-slate-600 cursor-pointer"><input type="checkbox" className="mt-1 w-4 h-4 accent-sage-600 shrink-0" checked={ack} onChange={e=>{setAck(e.target.checked);setErr('')}}/><span>אני מאשרת את <a href="privacy.html" target="_blank" rel="noopener" className="underline text-sage-700">מדיניות הפרטיות</a></span></label>
@@ -192,68 +116,61 @@ function Modal({title,onClose,children,wide,id}){return <div className="fixed in
  <div id={id} className={`soft bg-white rounded-3xl p-6 w-full max-h-[92vh] overflow-auto ${wide?'max-w-5xl':'max-w-lg'}`}>
  <div className="flex items-center justify-between mb-4"><h2 className="text-xl font-bold text-slate-700">{title}</h2><button className="noprint p-2 rounded-full hover:bg-sage-50" onClick={onClose}><I n="x"/></button></div>{children}</div></div>}
 
+function DriveGate({sync,onConnect,onCreate,onChoose,onPickFolder,onPickFile}){
+ const [link,setLink]=useState('');
+ return <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#FAF9F6] p-4"><div className="soft bg-white rounded-3xl p-8 w-full max-w-md space-y-4 text-center">
+  <div className="text-3xl">☁️</div><h1 className="text-xl font-bold text-sage-700">חיבור ל-Google Drive</h1>
+  {sync.s==='connecting'&&<p className="text-slate-600">⏳ מתחבר ל-Drive…</p>}
+  {sync.s==='off'&&<><p className="text-sm text-slate-600 text-right">היומן נפתח לעריכה רק אחרי חיבור לחשבון Google וזיהוי תיקיית הגיבוי, כדי שלא תיווצר הנחת שמירה שגויה.</p><button className={pri+' w-full'} onClick={onConnect}>התחברות ל-Drive</button></>}
+  {sync.s==='err'&&<><div className="text-sm text-rose-600 text-right">{sync.m||'החיבור נכשל.'}</div><button className={pri+' w-full'} onClick={onConnect}>ניסיון חוזר</button></>}
+  {sync.s==='folderDecision'&&<div className="space-y-3 text-right">
+   {sync.hadPrevious&&<p className="text-sm text-amber-800 bg-amber-50 rounded-2xl p-3">זוהתה בעבר תיקיית סנכרון, אך היא לא נמצאה כעת בחשבון. ייתכן שמדובר בחשבון אחר — לא נוצר דבר אוטומטית.</p>}
+   <p className="text-sm text-slate-700">לא מצאתי תיקייה בדרייב, ליצור תיקיית גיבוי חדשה?</p>
+   {sync.legacy&&<p className="text-xs text-slate-500">נמצא קובץ יומן קיים מחוץ לתיקייה. עם יצירת התיקייה הוא יועתק פנימה, והקובץ המקורי יישאר ללא שינוי.</p>}
+   <button className={pri+' w-full'} onClick={onCreate}>יצירת תיקייה חדשה</button>
+   <div className="flex gap-2"><input dir="ltr" className={inp} placeholder="קישור לתיקייה קיימת" value={link} onChange={e=>setLink(e.target.value)}/><button className={sec+' shrink-0'} disabled={!link} onClick={()=>onChoose(link)}>חיבור</button></div></div>}
+  {sync.s==='folderConflict'&&<div className="space-y-2 text-right"><p className="text-sm text-slate-700">נמצאו כמה תיקיות סנכרון. לא נבחר ולא שונה דבר — בחרו את התיקייה הנכונה:</p>
+   {(sync.folders||[]).map(f=><button key={f.id} className={sec+' w-full text-sm'} onClick={()=>onPickFolder(f.id)}>תיקייה מ-{new Date(f.createdTime).toLocaleString('he-IL')}</button>)}</div>}
+  {sync.s==='fileConflict'&&<div className="space-y-2 text-right"><p className="text-sm text-slate-700">נמצאו כמה קובצי יומן בתיקייה. לא שונה דבר — בחרו את הקובץ הראשי:</p>
+   {(sync.files||[]).map(f=><button key={f.id} className={sec+' w-full text-sm'} onClick={()=>onPickFile(f.id)}>קובץ מ-{new Date(f.createdTime).toLocaleString('he-IL')}</button>)}</div>}
+ </div></div>}
+
 function App({onLock}){
  const [initial]=useState(load),[db,renderDb]=useState(initial),[page,setPage]=useState('cal'),[month,setMonth]=useState(()=>{const t=new Date();return new Date(t.getFullYear(),t.getMonth(),1)});
  const [modal,setModal]=useState(null),[priv,setPriv]=useState(false),[toasts,setToasts]=useState([]),[nav,setNav]=useState(false),[pop,setPop]=useState(false);
- const dbRef=useRef(initial),linked=useRef(null),busy=useRef(false),active=useRef(true),timer=useRef(null);
- const [sync,showSync]=useState({s:'off',m:''}),[previous,showPrevious]=useState(null),[localCopies,showLocalCopies]=useState(()=>{try{return pruneCopies()}catch{return []}});
- const ok=(m='')=>showSync({s:'ok',m});
+ const dbRef=useRef(initial),active=useRef(true),timer=useRef(null);
+ const [sync,showSync]=useState({s:'off',m:''}),[localCopies,showLocalCopies]=useState(()=>{try{return pruneCopies()}catch{return []}});
+ const [offline,setOffline]=useState(()=>typeof navigator!=='undefined'&&!navigator.onLine),[linkedOnce,setLinkedOnce]=useState(false);
  const fail=e=>showSync({s:'err',m:e.message||'לא ניתן להשלים סנכרון.'});
- const keep=(d,remote)=>{holdLocal(d,remote);showLocalCopies(localJson(RECOVERY,[]))};
  const setDb=change=>{const d=typeof change==='function'?change(dbRef.current):change;dbRef.current=d;
-  try{localStorage.setItem(LS,JSON.stringify(d))}catch{linked.current=null;fail(problem('לא ניתן לשמור בדפדפן. הסנכרון הופסק.'))}
+  try{localStorage.setItem(LS,JSON.stringify(d))}catch{eng.disconnect();fail(problem('לא ניתן לשמור בדפדפן. הסנכרון הופסק.'))}
   renderDb(d)
  };
- const up=f=>setDb(d=>({...d,...f}));
+ const up=f=>setDb(d=>({...d,...(typeof f==='function'?f(d):f)}));
  function fromDrive(data){const current=dbRef.current;const next={...data,key:current.key||'',gcid:current.gcid,notified:current.notified||{}};
   // Do not replace the visible local journal unless it can also be stored locally.
   localStorage.setItem(LS,JSON.stringify(next));dbRef.current=next;renderDb(next)
  }
- const connect=async(mode='drive')=>{let push=false;
-  if(busy.current||!dbRef.current.gcid)return;busy.current=true;clearTimeout(timer.current);linked.current=null;showPrevious(null);showSync({s:'connecting',m:''});
-  try{
-   const t=await gAuth(dbRef.current.gcid);if(!active.current)return;
-   const remembered=localJson(META,null),f=only(await driveList(t,{q:`name='${GN}' and trashed=false`},'id'));
-   if(remembered?.id&&f?.id!==remembered.id)throw problem('קובץ הסנכרון הקודם לא נמצא בחשבון הזה. לא נוצר קובץ חדש.');
-   if(!active.current)return;
-   if(f){const remote=await readMain(t,f.id);
-    if(!active.current)return;
-    if(mode==='local'){if(isEmpty(dbRef.current)&&!isEmpty(remote.data))throw problem('הנתונים בדפדפן ריקים, ולכן לא נשלחו ל-Drive כדי לא למחוק את הנתונים הקיימים שם.');push=true;localStorage.setItem(META,JSON.stringify({id:f.id}))}else{keep(dbRef.current,remote.data);localStorage.setItem(META,JSON.stringify({id:f.id}));fromDrive(remote.data)}
-    localStorage.setItem('tp_sync','1');
-    const prev=previousFor(await getBackup(t,f.id),remote.body);if(!active.current)return;
-    linked.current={id:f.id,version:remote.version,tag:signature(remote.data)};showPrevious(prev);
-    try{await weeklyMaintenance(t,f.id,remote.data)}catch(e){toast('העותק השבועי נכשל: '+(e.message||''),false)}
-   }else{
-    const data=dbRef.current,tag=signature(data),r=await driveWrite(t,GN,{...synced(data),ts:Date.now(),driveWrite:crypto.randomUUID()});
-    if(!r.id||!r.version)throw problem('לא ניתן לאמת יצירת קובץ ב-Drive.');
-    localStorage.setItem(META,JSON.stringify({id:r.id}));if(!active.current)return;linked.current={id:r.id,version:r.version,tag};
-    try{await weeklyMaintenance(t,r.id,synced(data))}catch(e){toast('העותק השבועי נכשל: '+(e.message||''),false)}
-   }
-   localStorage.setItem('tp_sync','1');ok();if(push)setTimeout(()=>saveDrive(),0);
-  }catch(e){linked.current=null;fail(e)}finally{busy.current=false}
- };
- const saveDrive=async restoring=>{
-  const current=linked.current;if(!current||busy.current||!active.current)return;
-  if(!restoring&&signature(dbRef.current)===current.tag)return;
-  busy.current=true;const captured=dbRef.current,desired=restoring?.data||captured;showSync({s:'saving',m:''});
-  try{
-   const t=await gAuth(captured.gcid);if(!active.current||linked.current!==current)return;
-   if(restoring){const remote=await readMain(t,current.id),chosen=previousFor(await getBackup(t,current.id),remote.body);
-    if(!chosen||chosen.forWrite!==restoring.forWrite||chosen.at!==restoring.at||signature(chosen.data)!==signature(restoring.data))throw problem('הגרסה לשחזור השתנתה או פגה. התחברו מחדש.');
-    keep(dbRef.current,remote.data);
-   }
-   const send=()=>updateClinic(t,current,desired);
-   const result=navigator.locks?await navigator.locks.request('clinicDrive:'+current.id,()=>{if(!active.current||linked.current!==current)throw problem('הסנכרון הופסק.');return send()}):await send();
-   if(!active.current||linked.current!==current)return;
-   if(restoring){keep(dbRef.current,desired);fromDrive(desired)}
-   linked.current={id:current.id,version:result.version,tag:signature(desired)};showPrevious(result.previous);
-   try{await weeklyMaintenance(t,current.id,synced(desired))}catch(e){toast('העותק השבועי נכשל: '+(e.message||''),false)}
-   ok(new Date().toLocaleTimeString('he-IL'));
-  }catch(e){linked.current=null;fail(e)}finally{busy.current=false}
- };
- const restore=()=>{if(!previous||Date.now()>=previous.at+PREV){showPrevious(null);return}if(confirm('לשחזר את הגרסה הקודמת? הגרסה הנוכחית ב-Drive תישמר תחילה כגיבוי.'))saveDrive(previous)};
- useEffect(()=>{active.current=true;if(localStorage.getItem('tp_sync')==='1')connect();return()=>{active.current=false;clearTimeout(timer.current)}},[]);
- useEffect(()=>{clearTimeout(timer.current);if(sync.s==='ok'&&linked.current&&signature(db)!==linked.current.tag)timer.current=setTimeout(()=>saveDrive(),2000);return()=>clearTimeout(timer.current)},[db,sync]);
+ const engineRef=useRef(null);
+ if(!engineRef.current)engineRef.current=ClinicSync.createEngine({client:ClinicSync.googleDriveClient(()=>gAuth(dbRef.current.gcid)),normalizeClients:assignPatientColors,hooks:{
+  getLocal:()=>dbRef.current,
+  applyRemote:data=>fromDrive(data),
+  safetyCopy:(l,r)=>{holdLocal(l,r||seed());showLocalCopies(localJson(RECOVERY,[]))},
+  persistMeta:m=>{try{localStorage.setItem(META2,JSON.stringify(m))}catch(e){}},
+  loadMeta:()=>localJson(META2,null),
+  legacyMeta:()=>localJson(META,null),
+  toast:m=>toast(m,false)
+ }});
+ const eng=engineRef.current;
+ const saveDrive=()=>eng.save(dbRef.current).catch(()=>{});
+ const connect=()=>eng.start().catch(()=>{});
+ const unsaved=!!(eng.getLinked()&&signature(db)!==eng.getLinked().tag);
+ useEffect(()=>eng.subscribe(showSync),[]);
+ useEffect(()=>{if(sync.network)setOffline(true);if(sync.s==='ok'){setOffline(false);try{localStorage.setItem('tp_sync','1')}catch(e){}}if(['ok','saving','conflict'].includes(sync.s))setLinkedOnce(true)},[sync]);
+ useEffect(()=>{const on=()=>{setOffline(false);if(eng.getLinked()&&signature(dbRef.current)!==eng.getLinked().tag)saveDrive()},off=()=>setOffline(true);
+  addEventListener('online',on);addEventListener('offline',off);return()=>{removeEventListener('online',on);removeEventListener('offline',off)}},[]);
+ useEffect(()=>{active.current=true;if(localStorage.getItem('tp_sync')==='1'||localJson(META2,null))connect();return()=>{active.current=false;clearTimeout(timer.current)}},[]);
+ useEffect(()=>{clearTimeout(timer.current);if(eng.getLinked()&&signature(db)!==eng.getLinked().tag)timer.current=setTimeout(saveDrive,2000);return()=>clearTimeout(timer.current)},[db,sync]);
  useEffect(()=>{if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})},[]);
  useEffect(()=>{document.body.classList.toggle('privacy',priv)},[priv]);
  useEffect(()=>{const k=e=>{if(e.altKey&&e.key.toLowerCase()==='p'||e.altKey&&e.key==='פ'){e.preventDefault();setPriv(p=>!p)}};addEventListener('keydown',k);return()=>removeEventListener('keydown',k)},[]);
@@ -280,7 +197,7 @@ function App({onLock}){
  const NavB=({id,ic,t})=><button onClick={()=>{setPage(id);setNav(false)}} className={`flex items-center gap-3 w-full rounded-full px-5 py-3 text-right font-medium transition ${page===id?'bg-sage-600 text-white':'text-slate-600 hover:bg-sage-100'}`}><I n={ic}/>{t}</button>;
  return <div className="min-h-screen flex">
   <aside className={`fixed md:static z-30 inset-y-0 right-0 w-64 m-0 md:m-4 md:rounded-3xl bg-white soft p-5 flex flex-col gap-2 transition-transform ${nav?'':'translate-x-full md:translate-x-0'}`}>
-   <div className="text-xl font-bold text-sage-700 mb-4 px-2">🌿 יומן קליניקה</div>
+   <div className="text-xl font-bold text-sage-700 mb-4 px-2">🌿 אתר ניהול פגישות וסיכומים</div>
    <NavB id="cal" ic="cal" t="יומן ופגישות"/><NavB id="clients" ic="users" t="מטופלים"/><NavB id="sums" ic="file" t="סיכומי פגישות"/>
    <div className="mt-auto pt-4 text-center"><a href="privacy.html" target="_blank" rel="noopener" className="text-xs text-slate-400 hover:text-sage-600 underline">מדיניות פרטיות</a></div></aside>
   <main className="flex-1 min-w-0 p-4 md:py-4 md:pl-4 md:pr-0">
@@ -295,7 +212,7 @@ function App({onLock}){
       <label className="flex items-center justify-between"><span>הצג שם מטופל בהתראה</span><input type="checkbox" className="w-5 h-5 accent-sage-600" checked={db.notif.names!==false} onChange={e=>up({notif:{...db.notif,names:e.target.checked}})}/></label>
       <button className={sec+' w-full'} onClick={testN}>שלח התראת בדיקה</button>
       <p className="text-xs text-slate-500">{'Notification' in window?{granted:'ההרשאה אושרה ✓',denied:'ההרשאה נחסמה — יש לאפשר בהגדרות האתר בדפדפן',default:'טרם אושרה הרשאה — לחצי "אפשר התראות במחשב"'}[Notification.permission]:'הדפדפן אינו תומך בהתראות'}. ההתראות מגיעות רק כשהאתר פתוח בדפדפן. באייפון: הוסיפי את האתר למסך הבית.</p></div>}</div>
-    <button onClick={()=>setModal({t:'settings'})} className={sec+' flex items-center gap-2'}><I n="gear"/>הגדרות וגיבוי</button><button onClick={()=>sync.s==='ok'||sync.s==='saving'||sync.s==='connecting'||!db.gcid?setModal({t:'settings'}):connect()} className={sec}>{{off:'☁️ התחברות',connecting:'☁️ מתחבר…',ok:'☁️ מחובר ל-Drive',saving:'☁️ שומר…',err:'☁️ התחברות מחדש'}[sync.s]}</button><button onClick={onLock} className={sec}>🔒 נעילה</button></div>
+    <button onClick={()=>setModal({t:'settings'})} className={sec+' flex items-center gap-2'}><I n="gear"/>הגדרות וגיבוי</button><button onClick={()=>['ok','saving','connecting','conflict'].includes(sync.s)||!db.gcid?setModal({t:'settings'}):connect()} className={sec}>{sync.s==='ok'&&unsaved?'⏳ ממתין לסנכרון':{off:'☁️ התחברות',connecting:'☁️ מתחבר…',ok:'✓ נשמר ב-Drive',saving:'☁️ שומר…',err:offline?'☁️ אופליין — שמירה מקומית':'☁️ התחברות מחדש',conflict:'⚠️ התנגשות בין מכשירים',fork:'⚠️ שתי גרסאות מקבילות',folderDecision:'☁️ נדרש חיבור',folderConflict:'⚠️ כמה תיקיות',fileConflict:'⚠️ כמה קבצים'}[sync.s]||'☁️'}</button><button onClick={onLock} className={sec}>🔒 נעילה</button></div>
    {page==='cal'&&<Cal {...{db,month,setMonth,setModal,cname}}/>}
    {page==='clients'&&<Clients {...{db,setModal,setDeletion}}/>}
    {page==='sums'&&<Sums {...{db,setModal,cname,setDeletion}}/>}
@@ -303,9 +220,20 @@ function App({onLock}){
   {modal?.t==='appt'&&<ApptModal {...{db,a:modal.a,onSave:saveAppt,onDel:id=>setDeletion({kind:'appt',id}),onClose:()=>setModal(null)}}/>}
   {modal?.t==='sum'&&<SumModal {...{db,up,a:modal.a,cname,onClose:()=>setModal(null),openSettings:()=>setModal({t:'settings'})}}/>}
   {modal?.t==='client'&&<ClientModal {...{c:modal.c,onClose:()=>setModal(null),onSave:c=>{up({clients:db.clients.some(x=>x.id===c.id)?db.clients.map(x=>x.id===c.id?c:x):assignPatientColors([...db.clients,{...c,id:uid()}])});setModal(null)}}}/>}
-  {modal?.t==='settings'&&<Settings {...{db,up,setDb,toast,sync,connect,previous,restore,localCopies,unsaved:!!(sync.s==='ok'&&linked.current&&signature(db)!==linked.current.tag),setCopies:list=>{try{localStorage.setItem(RECOVERY,JSON.stringify(list))}catch{}showLocalCopies(list)},onClose:()=>setModal(null)}}/>}
+  {modal?.t==='settings'&&<Settings {...{db,up,setDb,toast,sync,connect,saveDrive,pull:()=>eng.pull().catch(()=>{}),eng,localCopies,unsaved,setCopies:list=>{try{localStorage.setItem(RECOVERY,JSON.stringify(list))}catch{}showLocalCopies(list)},onClose:()=>setModal(null)}}/>}
   {plan&&<Confirm {...plan} onYes={confirmDeletion} onClose={()=>setDeletion(null)}/>}
   <div className="fixed bottom-4 left-4 z-50 space-y-2">{toasts.map(t=><div key={t.id} className="soft bg-white border border-sage-200 rounded-full px-5 py-3 flex items-center gap-2 text-sage-700"><I n="bell"/>{t.msg}</div>)}</div>
+  {offline&&<div role="alert" className="fixed top-0 inset-x-0 z-50 bg-rose-600 text-white text-center text-sm font-medium py-2 px-4 noprint">{BANNER_OFFLINE_TEXT}</div>}
+  {sync.s==='fork'&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="soft bg-white rounded-3xl p-6 w-full max-w-md space-y-4 text-center">
+   <div className="text-2xl">⚠️</div><h2 className="text-lg font-bold text-slate-700">שתי גרסאות נכתבו במקביל</h2>
+   <p className="text-sm text-slate-600 text-right">שני מכשירים שמרו באותו הרגע. שתי הגרסאות קיימות ולא נדרסו. בחרו איזו גרסה תמשיך מכאן — השנייה נשארת זמינה בגיבויים:</p>
+   {(sync.revisions||[]).map(r=><button key={r.id} className={sec+' w-full text-sm'} onClick={()=>eng.resolveFork(r.id).catch(()=>{})}>גרסה מ-{new Date(r.createdTime).toLocaleString('he-IL')}</button>)}</div></div>}
+  {sync.s==='conflict'&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="soft bg-white rounded-3xl p-6 w-full max-w-md space-y-4 text-center">
+   <div className="text-2xl">⚠️</div><h2 className="text-lg font-bold text-slate-700">התנגשות בין המכשיר ל-Drive</h2>
+   <p className="text-sm text-slate-600 text-right">הנתונים ב-Drive והנתונים במכשיר השתנו בנפרד. שתי הגרסאות נשמרו — גרסת המכשיר נשמרה גם בעותקי הביטחון. בחרו איזו גרסה להשאיר:</p>
+   <button className={pri+' w-full'} onClick={()=>eng.useRemote()}>טעינת גרסת Drive</button>
+   <button className={sec+' w-full'} onClick={()=>eng.useLocal().catch(()=>{})}>שמירת הגרסה שבמכשיר ל-Drive</button></div></div>}
+  {!linkedOnce&&['off','connecting','err','folderDecision','folderConflict','fileConflict'].includes(sync.s)&&<DriveGate {...{sync,onConnect:connect,onCreate:()=>eng.createFolderNow().catch(()=>{}),onChoose:l=>eng.chooseFolderByLink(l).catch(()=>{}),onPickFolder:id=>eng.pickFolder(id).catch(()=>{}),onPickFile:id=>eng.pickFile(id).catch(()=>{})}}/>}
  </div>}
 
 function Cal({db,month,setMonth,setModal,cname}){
@@ -333,6 +261,9 @@ function Cal({db,month,setMonth,setModal,cname}){
 function ApptModal({db,a,onSave,onDel,onClose}){
  const [f,setF]=useState(a),[q,setQ]=useState(''),s=(k,v)=>setF({...f,[k]:v});
  const list=db.clients.filter(c=>c.name.includes(q));
+ const validDate=s=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const[y,m,d]=s.split('-').map(Number),dt=new Date(y,m-1,d);return dt.getFullYear()===y&&dt.getMonth()===m-1&&dt.getDate()===d};
+ const validTime=s=>/^\d{2}:\d{2}$/.test(s)&&+s.slice(0,2)<24&&+s.slice(3)<60;
+ const timesOk=validDate(f.date)&&validTime(f.start)&&validTime(f.end)&&f.end>f.start;
  return <Modal title={f.id?'עריכת פגישה':'פגישה חדשה'} onClose={onClose}><div className="space-y-3">
   <input className={inp+' priv'} placeholder="חיפוש מטופל/ת…" value={q} onChange={e=>setQ(e.target.value)}/>
   <select className={inp+' priv'} value={f.client} onChange={e=>s('client',e.target.value)}>{list.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
@@ -340,13 +271,23 @@ function ApptModal({db,a,onSave,onDel,onClose}){
   <div className="flex gap-2"><input type="time" className={inp} value={f.start} onChange={e=>s('start',e.target.value)}/><input type="time" className={inp} value={f.end} onChange={e=>s('end',e.target.value)}/></div>
   <select className={inp} value={f.status} onChange={e=>s('status',e.target.value)}>{Object.keys(ST).map(x=><option key={x}>{x}</option>)}</select>
   <input className={inp} placeholder="תווית (לא חובה)" value={f.label} onChange={e=>s('label',e.target.value)}/>
-  <div className="flex gap-2 pt-2"><button className={pri} disabled={!f.client} onClick={()=>onSave(f)}>שמירה</button>{f.id&&<button className={btn+'bg-rose-50 text-rose-600'} onClick={()=>onDel(a.id)}>מחיקה</button>}</div></div></Modal>}
+  {!timesOk&&<div className="text-sm text-rose-600">יש להזין תאריך ושעות תקינים (הסיום אחרי ההתחלה) לפני השמירה.</div>}
+  <div className="flex gap-2 pt-2"><button className={pri} disabled={!f.client||!timesOk} onClick={()=>onSave(f)}>שמירה</button>{f.id&&<button className={btn+'bg-rose-50 text-rose-600'} onClick={()=>onDel(a.id)}>מחיקה</button>}</div></div></Modal>}
 
 function SumModal({db,up,a,cname,onClose,openSettings}){
- const ex=db.sums[a.id]||{free:'',sec:{obs:'',main:'',int:'',next:''}},[f,setF]=useState({free:ex.free,sec:{obs:'',main:'',int:'',next:'',...ex.sec}}),[saved,setSaved]=useState(true);
+ const ex=db.sums[a.id]||{free:'',sec:{obs:'',main:'',int:'',next:''}},DRAFT='tp_draft_'+a.id;
+ // A crash-killed tab never fires unmount: every keystroke also lands in a durable draft, restored here.
+ const [f,setF]=useState(()=>{const base={free:ex.free,sec:{obs:'',main:'',int:'',next:'',...ex.sec}};try{const d=localStorage.getItem(DRAFT);if(d){const p=JSON.parse(d);if(p&&(p.free!==undefined||(p.sec&&Object.values(p.sec).some(Boolean))))return{free:p.free!==undefined?p.free:base.free,sec:{...base.sec,...(p.sec||{})}}}}catch(e){}return base}),[saved,setSaved]=useState(true);
  const [ai,setAi]=useState({busy:false,out:'',err:'',custom:''}),first=useRef(true),[po,setPo]=useState(true);
- const ch=p=>{setF(p);setSaved(false)};
- useEffect(()=>{if(first.current){first.current=false;return}const t=setTimeout(()=>{up({sums:{...db.sums,[a.id]:f}});setSaved(true)},800);return()=>clearTimeout(t)},[f]);
+ const fRef=useRef(f),dirty=useRef(false);fRef.current=f;
+ if(localStorage.getItem(DRAFT)&&!dirty.current&&JSON.stringify({free:f.free,sec:f.sec})!==JSON.stringify({free:ex.free,sec:{obs:'',main:'',int:'',next:'',...ex.sec}})){dirty.current=true}
+ const ch=p=>{setF(p);setSaved(false);dirty.current=true;try{localStorage.setItem(DRAFT,JSON.stringify(p))}catch(e){}};
+ useEffect(()=>{if(first.current){first.current=false;return}const t=setTimeout(()=>{up({sums:{...db.sums,[a.id]:f}});dirty.current=false;try{localStorage.removeItem(DRAFT)}catch(e){}setSaved(true)},800);return()=>clearTimeout(t)},[f]);
+ // Fast close must not lose the last typed text: flush on unmount.
+ useEffect(()=>()=>{if(dirty.current){const latest=fRef.current;up(d=>({sums:{...d.sums,[a.id]:latest}}));try{localStorage.removeItem(DRAFT)}catch(e){}}},[]);
+ // Abrupt tab close: flush straight into the stored journal (React state may not run during unload).
+ useEffect(()=>{const flushNow=()=>{if(!dirty.current)return;try{const raw=localStorage.getItem(LS),d=raw?JSON.parse(raw):null;if(d){d.sums={...d.sums,[a.id]:fRef.current};localStorage.setItem(LS,JSON.stringify(d));localStorage.removeItem(DRAFT)}}catch(e){}};
+  addEventListener('beforeunload',flushNow);addEventListener('pagehide',flushNow);return()=>{removeEventListener('beforeunload',flushNow);removeEventListener('pagehide',flushNow)}},[]);
  const L={obs:'תצפית כללית',main:'תוכן מרכזי',int:'התערבויות',next:'המשך טיפול'};
  const text=()=>[f.free,...Object.keys(L).map(k=>f.sec[k]&&`${L[k]}: ${f.sec[k]}`)].filter(Boolean).join('\n\n');
  const SYS=`גם כשהתיעוד קצר, כתוב סיכום קריא ומקצועי. הפוך ראשי פרקים למשפטים מלאים וחבר בין פרטים כשהקשר ברור מהטקסט. סכם את מה שיש, ואל תכתוב שאין מספיק חומר רק כי התיעוד קצר. אל תמציא עובדות, אבחנות, תוצאות או צעדים להמשך. החזר רק את הסיכום, בלי טקסט נלווה או סימוני עיצוב.`;
@@ -462,11 +403,13 @@ function Sums({db,setModal,cname,setDeletion}){const E={q:'',client:'',month:'',
    <Menu label="פעולות סיכום" items={[['עריכה',()=>setModal({t:'sum',a})],['מחיקה',()=>setDeletion({kind:'summary',id:a.id}),true]]}/></div>})}
   {!rows.length&&<p className="text-slate-400">לא נמצאו סיכומים. נסו לנקות את הסינון, או לחצו על + בפגישה ביומן כדי לכתוב סיכום.</p>}</div>}
 
-function Settings({db,up,setDb,toast,sync,connect,previous,restore,localCopies,unsaved,setCopies,onClose}){const fr=useRef(),[np,setNp]=useState('');
+function Settings({db,up,setDb,toast,sync,connect,saveDrive,pull,eng,localCopies,unsaved,setCopies,onClose}){const fr=useRef(),[np,setNp]=useState('');
+ const [backups,setBackups]=useState(null);
+ useEffect(()=>{let on=true;if(sync.s==='ok')eng.listBackups().then(l=>on&&setBackups(l)).catch(()=>on&&setBackups([]));else setBackups(null);return()=>{on=false}},[sync.s]);
  const exp=()=>{const b=new Blob([JSON.stringify(synced(db),null,1)],{type:'application/json'}),a=document.createElement('a'),n=new Date();a.href=URL.createObjectURL(b);a.download=`backup-${iso(n)}-${pad(n.getHours())}${pad(n.getMinutes())}.json`;a.click()};
- const imp=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.clients||!d.appts)throw 0;setDb({...clinicData(d),key:db.key,gcid:DEF_CID,notified:db.notified||{}});toast('הנתונים שוחזרו',false);onClose()}catch(x){alert('קובץ הגיבוי אינו תקין')}};r.readAsText(f)};
+ const imp=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result),clean=assertClinicData(d);setDb({...clean,clients:assignPatientColors(clean.clients),key:db.key,gcid:DEF_CID,notified:db.notified||{}});toast('הנתונים שוחזרו',false);onClose()}catch(x){alert('קובץ הגיבוי אינו תקין')}};r.readAsText(f)};
  const busy=sync.s==='connecting'||sync.s==='saving',off=!db.gcid||busy,nothing=sync.s==='ok'&&!unsaved;
- const box={off:['bg-slate-100 text-slate-700','⚪ לא מחובר ל-Drive. לחיצה על "טעינה מ-Drive" תתחבר ותטען את הקובץ הקיים.'],connecting:['bg-slate-100 text-slate-700','⏳ מתחבר ל-Drive…'],saving:['bg-slate-100 text-slate-700','⏳ שומר ב-Drive…'],err:['bg-rose-50 text-rose-700','❌ אין חיבור תקין ל-Drive: '+(sync.m||'')+'. העריכות נשמרות כרגע רק בדפדפן.'],ok:unsaved?['bg-amber-50 text-amber-800','⚠️ יש שינויים שעוד לא נשמרו ב-Drive. הם יישמרו אוטומטית בעוד רגע.']:['bg-sage-100 text-sage-700','✅ הכול שמור ב-Drive'+(sync.m?' · עודכן ב-'+sync.m:'')]}[sync.s]||['bg-slate-100 text-slate-700',''];
+ const box={off:['bg-slate-100 text-slate-700','⚪ לא מחובר ל-Drive. היומן נפתח לעריכה רק אחרי חיבור וזיהוי תיקיית הגיבוי.'],connecting:['bg-slate-100 text-slate-700','⏳ מתחבר ל-Drive…'],saving:['bg-slate-100 text-slate-700','⏳ שומר ב-Drive…'],err:['bg-rose-50 text-rose-700','❌ אין חיבור תקין ל-Drive: '+(sync.m||'')+'. העריכות נשמרות כרגע רק בדפדפן.'],conflict:['bg-amber-50 text-amber-800','⚠️ התנגשות בין המכשיר ל-Drive — יש לבחור איזו גרסה להשאיר.'],ok:unsaved?['bg-amber-50 text-amber-800','⏳ ממתין לסנכרון — השינויים נשמרו במכשיר ויישלחו ל-Drive אוטומטית.']:['bg-sage-100 text-sage-700','✅ הכול שמור ב-Drive'+(sync.m?' · עודכן ב-'+sync.m:'')]}[sync.s]||['bg-slate-100 text-slate-700',''];
  const cmp=c=>({cl:(c.clients||[]).filter(x=>!db.clients.some(y=>y.id===x.id)).length,ap:(c.appts||[]).filter(x=>!db.appts.some(y=>y.id===x.id)).length,su:Object.keys(c.sums||{}).filter(k=>JSON.stringify(stable(c.sums[k]))!==JSON.stringify(stable(db.sums[k]))).length});
  const dlCopy=(item,i)=>{const a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(item.data,null,1)],{type:'application/json'}));a.href=u;a.download=`clinic-local-recovery-${i+1}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
  const H3=({children})=><h3 className="text-base font-bold text-sage-700">{children}</h3>;
@@ -475,13 +418,13 @@ function Settings({db,up,setDb,toast,sync,connect,previous,restore,localCopies,u
   <section className="space-y-3"><H3>סנכרון עם Google Drive</H3>
    <div className={'rounded-2xl p-3 text-sm font-medium '+box[0]}>{box[1]}</div>
    <div className="grid gap-3">
-    <div className="space-y-1"><button className={sec+' w-full'} disabled={off||nothing} onClick={()=>confirm('לשמור את מה שמוצג עכשיו באתר ל-Drive ולהחליף את הקובץ שם? הגרסה שהייתה ב-Drive תישמר תחילה כגיבוי.')&&connect('local')}>שמירה ל-Drive</button><p className="text-xs text-slate-500">{nothing?'אין שינויים לשמירה: מה שמוצג באתר כבר זהה לקובץ ב-Drive.':'שולחת את מה שמוצג עכשיו באתר אל Drive ומחליפה את הקובץ שם. הגרסה שהייתה שם נשמרת כגיבוי.'}</p></div>
-    <div className="space-y-1"><button className={pri+' w-full'} disabled={off} onClick={()=>(isEmpty(db)||confirm('לטעון את הנתונים מ-Drive ולהחליף את מה שמוצג באתר? עותק של מה שמוצג עכשיו יישמר בהמשך החלון, תחת "עותקי ביטחון".'))&&connect('drive')}>טעינה מ-Drive</button><p className="text-xs text-slate-500">מחליפה את מה שמוצג באתר בקובץ שב-Drive. כך גם נפתח האתר בכל כניסה.</p></div>
+    <div className="space-y-1"><button className={sec+' w-full'} disabled={off||sync.s!=='ok'||nothing} onClick={saveDrive}>שמירה ל-Drive עכשיו</button><p className="text-xs text-slate-500">{nothing?'אין שינויים לשמירה: מה שמוצג באתר כבר זהה לקובץ ב-Drive.':'שולחת את מה שמוצג עכשיו באתר אל Drive. הגרסה שהייתה שם נשמרת תחילה כגיבוי.'}</p></div>
+    <div className="space-y-1"><button className={pri+' w-full'} disabled={off} onClick={pull}>טעינה מ-Drive</button><p className="text-xs text-slate-500">טוענת מחדש את הקובץ מ-Drive. אם גם המכשיר וגם Drive השתנו, תוצג בחירה ושתי הגרסאות יישמרו.</p></div>
    </div>
    <details className="text-xs text-slate-500"><summary className="cursor-pointer">פרטים נוספים</summary><p className="mt-1">שינויים ביומן נשמרים ב-Drive אוטומטית. קובץ חדש נוצר רק אם לא נמצא קובץ קיים. מפתח Gemini והסיסמה אינם נשלחים ל-Drive.</p></details>
-   <div className="rounded-2xl bg-sage-50 p-3 space-y-2"><div className="text-sm font-medium text-sage-700">גיבוי של הגרסה הקודמת</div>
-    {previous&&Date.now()<previous.at+PREV?<><p className="text-xs text-slate-600">נשמר ב-{new Date(previous.at).toLocaleString('he-IL')} · זמין לשחזור עד {new Date(previous.at+PREV).toLocaleDateString('he-IL')}.</p><button className={sec} disabled={sync.s!=='ok'} onClick={restore}>שחזור הגרסה הקודמת מ-Drive</button></>:<p className="text-xs text-slate-500">אין כרגע גרסה קודמת לשחזור.</p>}
-    <p className="text-xs text-slate-500">אם דרסתי נתונים בטעות, אפשר לחזור לגרסה שהייתה לפני השמירה האחרונה, עד 30 יום או עד לשמירה הבאה.</p></div>
+   <div className="rounded-2xl bg-sage-50 p-3 space-y-2"><div className="text-sm font-medium text-sage-700">גיבויים ב-Drive (עד 5 אחרונים)</div>
+    {backups===null?<p className="text-xs text-slate-500">{sync.s==='ok'?'טוען…':'הגיבויים יוצגו אחרי החיבור ל-Drive.'}</p>:backups.length===0?<p className="text-xs text-slate-500">אין עדיין גיבויים. גיבוי נוצר לפני כל שמירה שמחליפה גרסה ב-Drive.</p>:backups.map(b=><div key={b.id} className="flex items-center justify-between gap-2 text-xs text-slate-600"><span>גיבוי מ-{new Date(b.createdTime).toLocaleString('he-IL')}</span><button className={sec+' !py-1 text-sm'} disabled={sync.s!=='ok'} onClick={()=>confirm('לשחזר את הגיבוי? הגרסה הנוכחית ב-Drive תישמר תחילה כגיבוי.')&&eng.restoreBackup(b.id).then(()=>toast('הגיבוי שוחזר',false)).catch(e=>toast('השחזור נכשל: '+(e.message||''),false))}>שחזור</button></div>)}
+    <p className="text-xs text-slate-500">לפני כל שמירה ב-Drive נשמר עותק של הגרסה שמוחלפת. נשמרים עד 5 גיבויים מתגלגלים, והישן ביותר עובר לסל רק אחרי שגיבוי חדש אומת. בנוסף נשמר עותק שבועי למשך חודש בתיקייה הפנימית "גיבויים שבועיים".</p></div>
   </section>
   <section className={hr}><H3>גיבוי וקבצים</H3>
    <div className="flex flex-wrap gap-2"><button className={pri} onClick={exp}>ייצוא גיבוי (JSON)</button><button className={sec} onClick={()=>fr.current.click()}>שחזור מגיבוי (JSON)</button><input ref={fr} type="file" accept=".json" hidden onChange={imp}/></div>
