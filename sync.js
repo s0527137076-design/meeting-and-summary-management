@@ -157,7 +157,7 @@
       await linkExisting(folderId, r.id);
     }
 
-    async function linkExisting(folderId, fileId) {
+    async function linkExisting(folderId, fileId, opts) {
       emit('connecting');
       await checkPrivate(fileId);
       let revs = await listRevs(folderId, fileId);
@@ -167,7 +167,24 @@
         // First run on this folder: seed an initial revision. A legacy main file that already
         // holds journal data is copied, never rewritten; the original stays untouched.
         const legacy = await client.readJson(fileId).catch(() => null);
-        const seedData = legacy && legacy.body && Array.isArray(legacy.body.clients) ? clinicData(legacy.body) : hooks.getLocal();
+        const hasLegacyData = !!(legacy && legacy.body && Array.isArray(legacy.body.clients));
+        const seedData = hasLegacyData ? clinicData(legacy.body) : hooks.getLocal();
+        const local = hooks.getLocal();
+        // First-use gate: linking a file that already holds data needs an explicit decision,
+        // unless the user already approved it in this flow (folder-creation migration).
+        if (hasLegacyData && !(opts && opts.preApproved)) {
+          ctx.pendingLink = { folderId: folderId, fileId: fileId };
+          emit('linkDecision');
+          return;
+        }
+        // A diverged non-empty local journal is never overwritten silently: keep both.
+        if (!isEmpty(local) && signature(local) !== signature(seedData)) {
+          linked = { folderId: folderId, fileId: fileId, headRevId: null, tag: signature(seedData) };
+          persistMeta();
+          ctx.seedPending = true;
+          onConflict({ data: seedData });
+          return;
+        }
         const w = uid(), at = Date.now();
         const revId = await createRev(folderId, fileId, 'root', seedData, at, w);
         linked = { folderId: folderId, fileId: fileId, headRevId: revId, tag: signature(seedData) };
@@ -237,7 +254,7 @@
           const r = await client.createJson(GN, src.body, { parents: [f.id] });
           if (!r.id || !r.version) throw problem('לא ניתן לאמת העתקת היומן לתיקייה.');
           if (hooks.toast) hooks.toast('היומן הקיים הועתק לתיקיית הסנכרון. הקובץ המקורי נשאר ללא שינוי.');
-          return linkExisting(f.id, r.id);   // seeds rev-0 from the copied legacy data, never rewrites it
+          return linkExisting(f.id, r.id, { preApproved: true });   // seeds rev-0 from the copied legacy data, never rewrites it
         }
         if (legacy.length > 1 && hooks.toast) hooks.toast('נמצאו כמה קובצי יומן מחוץ לתיקייה. לא הועתקו אוטומטית.');
         await proceedFolder(f.id);
@@ -441,11 +458,22 @@
 
     /* --- conflict resolution --- */
 
-    function useRemote() {
+    async function useRemote() {
       if (!ctx.lastRemote) return;
       hooks.applyRemote(ctx.lastRemote);
       ctx.lastRemote = null;
+      if (ctx.seedPending) {
+        ctx.seedPending = false;
+        return linkExisting(linked.folderId, linked.fileId, { preApproved: true });
+      }
       emit('ok');
+    }
+
+    async function approveLink() {
+      if (!ctx.pendingLink) return;
+      const p = ctx.pendingLink;
+      ctx.pendingLink = null;
+      return linkExisting(p.folderId, p.fileId, { preApproved: true });
     }
 
     async function useLocal() {
@@ -511,7 +539,7 @@
     return {
       subscribe, getState, getLinked,
       start, chooseFolderByLink, createFolderNow, pickFolder, pickFile,
-      save, useRemote, useLocal, resolveFork, pull,
+      save, useRemote, useLocal, resolveFork, pull, approveLink,
       listBackups, readBackup, restoreBackup,
       disconnect,
       isPending: data => !!linked && signature(data) !== linked.tag,

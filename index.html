@@ -117,7 +117,7 @@ function Modal({title,onClose,children,wide,id}){return <div className="fixed in
  <div id={id} className={`soft bg-white rounded-3xl p-6 w-full max-h-[92vh] overflow-auto ${wide?'max-w-5xl':'max-w-lg'}`}>
  <div className="flex items-center justify-between mb-4"><h2 className="text-xl font-bold text-slate-700">{title}</h2><button className="noprint p-2 rounded-full hover:bg-sage-50" onClick={onClose}><I n="x"/></button></div>{children}</div></div>}
 
-function DriveGate({sync,onConnect,onCreate,onChoose,onPickFolder,onPickFile}){
+function DriveGate({sync,onConnect,onCreate,onChoose,onPickFolder,onPickFile,onApproveLink}){
  const [link,setLink]=useState('');
  return <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#FAF9F6] p-4"><div className="soft bg-white rounded-3xl p-8 w-full max-w-md space-y-4 text-center">
   <div className="text-3xl">☁️</div><h1 className="text-xl font-bold text-sage-700">חיבור ל-Google Drive</h1>
@@ -130,6 +130,9 @@ function DriveGate({sync,onConnect,onCreate,onChoose,onPickFolder,onPickFile}){
    {sync.legacy&&<p className="text-xs text-slate-500">נמצא קובץ יומן קיים מחוץ לתיקייה. עם יצירת התיקייה הוא יועתק פנימה, והקובץ המקורי יישאר ללא שינוי.</p>}
    <button className={pri+' w-full'} onClick={onCreate}>יצירת תיקייה חדשה</button>
    <div className="flex gap-2"><input dir="ltr" className={inp} placeholder="קישור לתיקייה קיימת" value={link} onChange={e=>setLink(e.target.value)}/><button className={sec+' shrink-0'} disabled={!link} onClick={()=>onChoose(link)}>חיבור</button></div></div>}
+  {sync.s==='linkDecision'&&<div className="space-y-3 text-right">
+   <p className="text-sm text-slate-700">נמצא קובץ נתונים קיים בתיקיית הסנכרון. לא שונה ולא נכתב דבר עדיין. לקשר אליו וליצור גיבוי ראשון?</p>
+   <button className={pri+' w-full'} onClick={onApproveLink}>קישור וגיבוי ראשון</button></div>}
   {sync.s==='folderConflict'&&<div className="space-y-2 text-right"><p className="text-sm text-slate-700">נמצאו כמה תיקיות סנכרון. לא נבחר ולא שונה דבר — בחרו את התיקייה הנכונה:</p>
    {(sync.folders||[]).map(f=><button key={f.id} className={sec+' w-full text-sm'} onClick={()=>onPickFolder(f.id)}>תיקייה מ-{new Date(f.createdTime).toLocaleString('he-IL')}</button>)}</div>}
   {sync.s==='fileConflict'&&<div className="space-y-2 text-right"><p className="text-sm text-slate-700">נמצאו כמה קובצי יומן בתיקייה. לא שונה דבר — בחרו את הקובץ הראשי:</p>
@@ -234,7 +237,7 @@ function App({onLock}){
    <p className="text-sm text-slate-600 text-right">הנתונים ב-Drive והנתונים במכשיר השתנו בנפרד. שתי הגרסאות נשמרו — גרסת המכשיר נשמרה גם בעותקי הביטחון. בחרו איזו גרסה להשאיר:</p>
    <button className={pri+' w-full'} onClick={()=>eng.useRemote()}>טעינת גרסת Drive</button>
    <button className={sec+' w-full'} onClick={()=>eng.useLocal().catch(()=>{})}>שמירת הגרסה שבמכשיר ל-Drive</button></div></div>}
-  {!linkedOnce&&['off','connecting','err','folderDecision','folderConflict','fileConflict'].includes(sync.s)&&<DriveGate {...{sync,onConnect:connect,onCreate:()=>eng.createFolderNow().catch(()=>{}),onChoose:l=>eng.chooseFolderByLink(l).catch(()=>{}),onPickFolder:id=>eng.pickFolder(id).catch(()=>{}),onPickFile:id=>eng.pickFile(id).catch(()=>{})}}/>}
+  {!linkedOnce&&['off','connecting','err','folderDecision','folderConflict','fileConflict','linkDecision'].includes(sync.s)&&<DriveGate {...{sync,onConnect:connect,onCreate:()=>eng.createFolderNow().catch(()=>{}),onChoose:l=>eng.chooseFolderByLink(l).catch(()=>{}),onPickFolder:id=>eng.pickFolder(id).catch(()=>{}),onPickFile:id=>eng.pickFile(id).catch(()=>{}),onApproveLink:()=>eng.approveLink().catch(()=>{})}}/>}
  </div>}
 
 function Cal({db,month,setMonth,setModal,cname}){
