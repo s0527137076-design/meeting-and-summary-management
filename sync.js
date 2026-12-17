@@ -84,6 +84,9 @@
     const subscribe = f => { subs.add(f); return () => subs.delete(f); };
     const getState = () => state;
     const getLinked = () => linked;
+    const canSave = () => !busy && !!linked && (state.s === 'ok' || (state.s === 'err' && state.retryable === true));
+    const blockUnknown = () => problem('לא ניתן לאמת את תיקיית היומן, את קובץ הנתונים או את הגרסאות שלו ב-Drive. לא נכתב דבר.');
+    const displayError = e => /[א-ת]/.test(e?.message || '') ? e.message : 'לא ניתן להשלים את הבדיקה מול Google Drive. בדקו את החיבור וההרשאות. לא מופעל סנכרון.';
 
     const loadMeta = () => (hooks.loadMeta ? hooks.loadMeta() : null) || null;
     const persistMeta = () => { if (hooks.persistMeta && linked) hooks.persistMeta({ folderId: linked.folderId, fileId: linked.fileId, tag: linked.tag }); };
@@ -114,7 +117,6 @@
       // Keep both versions: the remote stays untouched in Drive, the local stays on this device plus a safety copy.
       try { if (hooks.safetyCopy) hooks.safetyCopy(hooks.getLocal(), remote.data); } catch (e) {}
       linked = Object.assign({}, linked, { tag: signature(remote.data) }, remote.headRevId ? { headRevId: remote.headRevId } : {});
-      persistMeta();
       ctx.lastRemote = remote.data;
       emit('conflict');
       return { conflict: true };
@@ -125,6 +127,7 @@
     async function start() {
       if (busy) return;
       busy = true;
+      linked = null; ctx = {};
       emit('connecting');
       try {
         const meta = loadMeta();
@@ -139,48 +142,59 @@
         // No folder found. An empty listing is not proof there is no data: the user decides.
         const legacy = await client.listFiles({ name: GN, trashed: false });
         const legacyMeta = hooks.legacyMeta ? hooks.legacyMeta() : null;
+        if (meta) throw blockUnknown();
+        ctx.discoveredLegacyIds = legacy.map(x => x.id).sort();
         emit('folderDecision', '', { legacy: legacy.length > 0, hadPrevious: !!((meta && meta.folderId) || (legacyMeta && legacyMeta.id)) });
-      } catch (e) { emit('err', e.message || 'לא ניתן להשלים סנכרון.'); throw e; }
+      } catch (e) { emit('err', displayError(e)); throw e; }
       finally { busy = false; }
     }
 
-    async function proceedFolder(folderId) {
+    async function proceedFolder(folderId, initialize = false) {
       emit('connecting');
       const fm = await client.getMeta(folderId);
       if (fm.trashed || fm.mimeType !== FOLDER_MIME) throw problem('התיקייה שנבחרה אינה זמינה ב-Drive.');
       const files = await client.listFiles({ name: GN, parent: folderId, trashed: false });
       if (files.length > 1) { ctx.files = files; ctx.folderId = folderId; emit('fileConflict', '', { files: files }); return; }
       if (files.length === 1) return linkExisting(folderId, files[0].id);
-      // Empty folder: create the single main marker file, then the first revision from this device.
+      if (!initialize) throw blockUnknown();
+      // Only after explicit creation of a new folder: create the single main marker file, then the first revision from this device.
       const r = await client.createJson(GN, { format: 3, journal: 'therapy-practice', created: Date.now() }, { parents: [folderId] });
       if (!r.id || !r.version) throw problem('לא ניתן לאמת יצירת קובץ ב-Drive.');
-      await linkExisting(folderId, r.id);
+      await linkExisting(folderId, r.id, { newlyCreated: true });
     }
 
     async function linkExisting(folderId, fileId, opts) {
       emit('connecting');
+      const prior = loadMeta();
+      if (prior && (prior.folderId !== folderId || prior.fileId !== fileId)) throw blockUnknown();
+      await checkPrivate(folderId);
       await checkPrivate(fileId);
+      const legacy = await client.readJson(fileId);
+      const hasLegacyData = Array.isArray(legacy.body?.clients);
+      if (hasLegacyData) clinicData(legacy.body);
+      else if (legacy.body?.format !== 3 || legacy.body?.journal !== 'therapy-practice') throw blockUnknown();
       let revs = await listRevs(folderId, fileId);
       const dismissed0 = await loadDismissed(folderId, fileId);
+      const totalRevisions = revs.length;
       revs = revs.filter(r => !dismissed0.has(r.id));
       if (!revs.length) {
+        if (totalRevisions || dismissed0.size || (prior && !opts?.newlyCreated)) throw blockUnknown();
         // First run on this folder: seed an initial revision. A legacy main file that already
         // holds journal data is copied, never rewritten; the original stays untouched.
-        const legacy = await client.readJson(fileId).catch(() => null);
-        const hasLegacyData = !!(legacy && legacy.body && Array.isArray(legacy.body.clients));
+        if (!hasLegacyData && !opts?.newlyCreated) throw blockUnknown();
         const seedData = hasLegacyData ? clinicData(legacy.body) : hooks.getLocal();
         const local = hooks.getLocal();
         // First-use gate: linking a file that already holds data needs an explicit decision,
         // unless the user already approved it in this flow (folder-creation migration).
         if (hasLegacyData && !(opts && opts.preApproved)) {
-          ctx.pendingLink = { folderId: folderId, fileId: fileId };
+          ctx.pendingLink = { folderId, fileId, tag: signature(seedData) };
           emit('linkDecision');
           return;
         }
+        if (opts?.expectedTag !== undefined && opts.expectedTag !== signature(seedData)) throw blockUnknown();
         // A diverged non-empty local journal is never overwritten silently: keep both.
         if (!isEmpty(local) && signature(local) !== signature(seedData)) {
           linked = { folderId: folderId, fileId: fileId, headRevId: null, tag: signature(seedData) };
-          persistMeta();
           ctx.seedPending = true;
           onConflict({ data: seedData });
           return;
@@ -197,20 +211,25 @@
       const res = resolveHead(revs, dismissed0);
       if (res.fork) {
         linked = { folderId: folderId, fileId: fileId, headRevId: null, tag: null };
-        persistMeta();
         emit('fork', '', { revisions: res.fork.map(r => ({ id: r.id, createdTime: r.createdTime })) });
         return;
       }
       const head = res.head;
+      if (!head) throw blockUnknown();
       const remote = await readRev(head.id);
       const local = hooks.getLocal();
       const meta = loadMeta();
       const localTag = signature(local), remoteTag = signature(remote.data);
       linked = { folderId: folderId, fileId: fileId, headRevId: head.id, tag: remoteTag };
-      persistMeta();
       const localInSync = localTag === remoteTag || (meta && meta.fileId === fileId && meta.tag === localTag);
-      if (isEmpty(local) || localInSync) {
+      if (meta && meta.fileId === fileId && meta.tag === remoteTag && localTag !== remoteTag) {
+        // Drive is still at our confirmed baseline. Keep the locally pending edit, then resume.
+        emit('ok');
+        return;
+      }
+      if ((!meta && !hooks.legacyMeta?.() && isEmpty(local)) || localInSync) {
         if (localTag !== remoteTag) hooks.applyRemote(remote.data);
+        persistMeta();
         emit('ok');
         return;
       }
@@ -232,33 +251,44 @@
         if (found.length > 1) { ctx.folders = found; emit('folderConflict', '', { folders: found }); return; }
         if (found.length === 1 && found[0].id !== m[1]) throw problem('נמצאה תיקיית סנכרון אחרת ב-Drive. לא בוצע שינוי.');
         await proceedFolder(m[1]);
-      } catch (e) { emit('err', e.message || 'לא ניתן להשלים סנכרון.'); throw e; }
+      } catch (e) { emit('err', displayError(e)); throw e; }
       finally { busy = false; }
     }
 
     async function createFolderNow() {
-      if (busy) return;
+      if (busy || state.s !== 'folderDecision') return;
       busy = true;
+      linked = null;
+      const discovered = ctx.discoveredLegacyIds; ctx = {};
       emit('connecting');
       try {
+        if (loadMeta()) throw blockUnknown();
+        const existing = await findFolders();
+        if (existing.length) { emit('folderConflict', '', { folders: existing }); return; }
+        const legacy = await client.listFiles({ name: GN, trashed: false });
+        if (!discovered || JSON.stringify(legacy.map(x => x.id).sort()) !== JSON.stringify(discovered) || legacy.length > 1) throw blockUnknown();
+        if (hooks.legacyMeta?.()?.id && legacy[0]?.id !== hooks.legacyMeta().id) throw blockUnknown();
+        let src;
+        if (legacy.length === 1) {
+          await checkPrivate(legacy[0].id);
+          src = await client.readJson(legacy[0].id);
+          clinicData(src.body);
+        } else if (!isEmpty(hooks.getLocal())) {
+          // No known Drive file: never send pre-existing local data to a possibly different account.
+          throw blockUnknown();
+        }
         const f = await client.createFolder(FOLDER, { props: { [FOLDER_TAG]: '1' } });
         if (!f.id) throw problem('לא ניתן לאמת יצירת תיקיית הגיבוי.');
-        // Two devices can create at the same moment: check again before using the new folder.
         const recheck = await findFolders();
-        if (recheck.length > 1) { ctx.folders = recheck; emit('folderConflict', '', { folders: recheck }); return; }
-        // Migration path: copy an existing journal file into the new folder. The original stays untouched.
-        const legacy = (await client.listFiles({ name: GN, trashed: false })).filter(x => (x.parents || []).indexOf(f.id) < 0);
-        if (legacy.length === 1) {
-          const src = await client.readJson(legacy[0].id);
-          clinicData(src.body); // validate before copying
+        if (recheck.length !== 1 || recheck[0].id !== f.id) { emit('folderConflict', '', { folders: recheck }); return; }
+        if (src) {
           const r = await client.createJson(GN, src.body, { parents: [f.id] });
           if (!r.id || !r.version) throw problem('לא ניתן לאמת העתקת היומן לתיקייה.');
           if (hooks.toast) hooks.toast('היומן הקיים הועתק לתיקיית הסנכרון. הקובץ המקורי נשאר ללא שינוי.');
           return linkExisting(f.id, r.id, { preApproved: true });   // seeds rev-0 from the copied legacy data, never rewrites it
         }
-        if (legacy.length > 1 && hooks.toast) hooks.toast('נמצאו כמה קובצי יומן מחוץ לתיקייה. לא הועתקו אוטומטית.');
-        await proceedFolder(f.id);
-      } catch (e) { emit('err', e.message || 'לא ניתן להשלים סנכרון.'); throw e; }
+        await proceedFolder(f.id, true);
+      } catch (e) { emit('err', displayError(e)); throw e; }
       finally { busy = false; }
     }
 
@@ -267,7 +297,7 @@
       busy = true;
       emit('connecting');
       try { await proceedFolder(id); }
-      catch (e) { emit('err', e.message || 'לא ניתן להשלים סנכרון.'); throw e; }
+      catch (e) { emit('err', displayError(e)); throw e; }
       finally { busy = false; }
     }
 
@@ -276,7 +306,7 @@
       busy = true;
       emit('connecting');
       try { await linkExisting(ctx.folderId, id); }
-      catch (e) { emit('err', e.message || 'לא ניתן להשלים סנכרון.'); throw e; }
+      catch (e) { emit('err', displayError(e)); throw e; }
       finally { busy = false; }
     }
 
@@ -301,7 +331,8 @@
       for (const m of markers) {
         try {
           const r = await client.readJson(m.id);
-          if (r.body && r.body.format === 4 && Array.isArray(r.body.dismissed)) r.body.dismissed.forEach(id => dismissed.add(id));
+          if (r.body?.format !== 4 || r.body.main !== fileId || !Array.isArray(r.body.dismissed)) throw blockUnknown();
+          r.body.dismissed.forEach(id => dismissed.add(id));
         } catch (e) { throw problem('לא ניתן לוודא החלטות התנגשות ב-Drive. הסנכרון נעצר.'); }
       }
       return dismissed;
@@ -419,23 +450,31 @@
       }
     }
 
-    async function save(newData, opts) {
-      if (!linked) throw problem('היומן אינו מחובר ל-Drive.');
-      const force = !!(opts && opts.force);
+    async function saveInternal(newData, opts) {
+      if (!canSave()) return { blocked: true };
+      const target = linked;
+      busy = true;
       emit('saving');
       try {
         return await withLock('clinicDrive:' + linked.fileId, async () => {
+          await checkPrivate(target.folderId);
+          await checkPrivate(target.fileId);
           const revs = await listRevs(linked.folderId, linked.fileId);
           const dismissed = await loadDismissed(linked.folderId, linked.fileId);
           const res = resolveHead(revs, dismissed);
           // Freeze on unresolved ambiguity: no save, no pruning, explicit lineage resolution required.
           if (res.fork) { emit('fork', '', { revisions: res.fork.map(r => ({ id: r.id, createdTime: r.createdTime })) }); return { conflict: true }; }
           const head = res.empty ? null : res.head;
+          if (linked !== target || (!head && !opts?.initialize)) throw blockUnknown();
           const currentHeadId = head ? head.id : null;
           // Pre-write check: if the head moved, stop before creating anything.
-          if (!force && currentHeadId !== (linked.headRevId || null)) {
+          if (currentHeadId !== (linked.headRevId || null)) {
             const remote = head ? await readRev(head.id) : null;
             return onConflict(remote ? { headRevId: head.id, data: remote.data } : { data: hooks.getLocal() });
+          }
+          if (head) {
+            const confirmed = await readRev(head.id);
+            if (signature(confirmed.data) !== target.tag) return onConflict({headRevId:head.id, data:confirmed.data});
           }
           const w = uid(), at = Date.now();
           const revId = await createRev(linked.folderId, linked.fileId, currentHeadId || 'root', newData, at, w);
@@ -449,45 +488,48 @@
           return { version: revId };
         });
       } catch (e) {
-        if (e.network) { emit('err', e.message || 'אין חיבור לרשת.', { network: true }); }
+        if (e.network) { emit('err', e.message || 'אין חיבור לרשת.', { network: true, retryable: true }); }
         else if (e.status === 403) { emit('err', 'אין הרשאה לגשת לנתונים ב-Drive. לא בוצע שינוי.'); }
-        else emit('err', e.message || 'לא ניתן להשלים סנכרון.');
+        else emit('err', displayError(e));
         throw e;
-      }
+      } finally { busy = false; }
     }
+
+    const save = data => saveInternal(data);
 
     /* --- conflict resolution --- */
 
     async function useRemote() {
-      if (!ctx.lastRemote) return;
+      if (busy || state.s !== 'conflict' || !ctx.lastRemote) return;
       hooks.applyRemote(ctx.lastRemote);
       ctx.lastRemote = null;
       if (ctx.seedPending) {
         ctx.seedPending = false;
         return linkExisting(linked.folderId, linked.fileId, { preApproved: true });
       }
+      persistMeta();
       emit('ok');
     }
 
     async function approveLink() {
-      if (!ctx.pendingLink) return;
+      if (busy || state.s !== 'linkDecision' || !ctx.pendingLink) return;
       const p = ctx.pendingLink;
-      ctx.pendingLink = null;
-      return linkExisting(p.folderId, p.fileId, { preApproved: true });
+      busy = true; ctx.pendingLink = null;
+      try { return await linkExisting(p.folderId, p.fileId, { preApproved: true, expectedTag: p.tag }); }
+      catch (e) { linked = null; emit('err', displayError(e)); throw e; }
+      finally { busy = false; }
     }
 
     async function useLocal() {
-      ctx.lastRemote = null;
-      // Write the local version on top of the current head: both versions stay in Drive.
-      const revs = await listRevs(linked.folderId, linked.fileId);
-      const res = resolveHead(revs, await loadDismissed(linked.folderId, linked.fileId));
-      if (res.fork) { emit('fork', '', { revisions: res.fork.map(r => ({ id: r.id, createdTime: r.createdTime })) }); return { conflict: true }; }
-      linked = Object.assign({}, linked, { headRevId: res.empty ? null : res.head.id });
-      persistMeta();
-      return save(hooks.getLocal());
+      if (busy || state.s !== 'conflict' || !linked || !ctx.lastRemote) return { blocked: true };
+      const initialize = ctx.seedPending === true;
+      ctx.lastRemote = null; ctx.seedPending = false;
+      state = { s: 'ok', m: '' }; // explicit choice; save still rechecks the exact previously shown head
+      return saveInternal(hooks.getLocal(), { initialize });
     }
 
     async function resolveFork(revId) {
+      if (busy || state.s !== 'fork') return { blocked: true };
       if (!linked) throw problem('היומן אינו מחובר ל-Drive.');
       const revs = await listRevs(linked.folderId, linked.fileId);
       const dismissed = await loadDismissed(linked.folderId, linked.fileId);
@@ -503,9 +545,10 @@
         { parents: [linked.folderId], props: { [RES_OF]: linked.fileId } });
       if (!marker.id) throw problem('לא ניתן לאמת את רישום ההכרעה.');
       // Linearize: a new revision on top of the chosen branch. The other branch stays as a backup.
-      linked = Object.assign({}, linked, { headRevId: revId });
+      linked = Object.assign({}, linked, { headRevId: revId, tag: signature(chosen.data) });
       persistMeta();
-      const result = await save(chosen.data, { force: true });
+      state = { s: 'ok', m: '' };
+      const result = await saveInternal(chosen.data);
       if (!result || result.conflict) return result;
       hooks.applyRemote(chosen.data);
       return result;
@@ -521,6 +564,7 @@
     async function readBackup(revId) { return readRev(revId); }
 
     async function restoreBackup(revId) {
+      if (!canSave()) return { blocked: true };
       if (!linked) throw problem('היומן אינו מחובר ל-Drive.');
       const chosen = await readRev(revId);
       const result = await save(chosen.data);   // create-only: every earlier revision stays available
@@ -531,13 +575,10 @@
 
     function disconnect() { linked = null; ctx = {}; emit('off'); }
 
-    async function pull() {
-      if (!linked) return start();
-      return linkExisting(linked.folderId, linked.fileId);
-    }
+    async function pull() { return start(); }
 
     return {
-      subscribe, getState, getLinked,
+      subscribe, getState, getLinked, canSave,
       start, chooseFolderByLink, createFolderNow, pickFolder, pickFile,
       save, useRemote, useLocal, resolveFork, pull, approveLink,
       listBackups, readBackup, restoreBackup,
@@ -549,16 +590,18 @@
 
   /* --- browser Google Drive client (drive.file scope) --- */
 
-  function googleDriveClient(getToken) {
+  function googleDriveClient(getToken, invalidateToken = () => {}) {
     const GU = 'https://www.googleapis.com/';
     const esc = s => String(s).replace(/'/g, "\\'");
     async function call(url, o) {
       o = o || {};
+      const token = await getToken();
       let r;
       try {
-        r = await fetch(url, Object.assign({}, o, { headers: Object.assign({ Authorization: 'Bearer ' + await getToken() }, o.headers || {}) }));
+        r = await fetch(url, Object.assign({}, o, { headers: Object.assign({ Authorization: 'Bearer ' + token }, o.headers || {}) }));
       } catch (e) { throw problem('אין חיבור לרשת. הבדיקה תחודש כשהחיבור יחזור.', { network: true }); }
-      if (!r.ok) throw problem('Drive ' + r.status, { status: r.status });
+      if (r.status === 401) { invalidateToken(token); throw problem('פג תוקף החיבור ל-Google Drive. יש להתחבר מחדש. לא בוצעה כתיבה.', { status: 401 }); }
+      if (!r.ok) throw problem('לא ניתן לגשת לנתונים ב-Google Drive (' + r.status + ').', { status: r.status });
       return r;
     }
     function qString(q) {
