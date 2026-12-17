@@ -84,8 +84,9 @@ function holdLocal(d,driveData){
  const previous=localJson(RECOVERY,[]);if(!previous.some(item=>signature(item.data)===tag))localStorage.setItem(RECOVERY,JSON.stringify([...previous,{date:Date.now(),data:synced(d)}]));
 }
 function pruneCopies(){const all=localJson(RECOVERY,[]),kept=all.filter(x=>Date.now()-x.date<PREV);if(kept.length!==all.length)localStorage.setItem(RECOVERY,JSON.stringify(kept));return kept}
-// הנוסח אושר על ידי המשתמש (17.12.26): "אונליין" היה תיקון אוטומטי, הכוונה "אופליין".
+// הנוסח אושר על ידי המשתמש (17.12.26) למצב שיש שינויים שלא נשמרו. במצב אופליין נקי מוצג נוסח נאמן למצב (ממתין לאישור המשתמש).
 const BANNER_OFFLINE_TEXT='עבודה במצב אופליין, יש שינויים שלא נשמרו, שמור לפני סגירה';
+const BANNER_OFFLINE_CLEAN_TEXT='עבודה במצב אופליין, אין שינויים ממתינים לסנכרון';
 
 function Gate(){const g=()=>{try{return localStorage.getItem('tp_pw')}catch(e){return null}};
  const [st,setSt]=useState(()=>g()?'lock':'setup'),[p,setP]=useState(''),[p2,setP2]=useState(''),[err,setErr]=useState('');
@@ -95,14 +96,14 @@ function Gate(){const g=()=>{try{return localStorage.getItem('tp_pw')}catch(e){r
   else if(await H(p)===g()){try{localStorage.setItem('tp_privacy','1')}catch(e){}setSt('open')}else setErr('סיסמה שגויה')};
  const ek=e=>e.key==='Enter'&&go();
  return <div className="min-h-screen flex items-center justify-center p-4"><div className="soft bg-white rounded-3xl p-8 w-full max-w-sm space-y-4 text-center">
-  <div className="text-3xl">🌿</div><h1 className="text-xl font-bold text-sage-700">{st==='setup'?'הגדרת סיסמת כניסה':'אתר ניהול פגישות וסיכומים — כניסה'}</h1>
+  <div className="text-sage-700 flex justify-center"><I n="leaf" s={30}/></div><h1 className="text-xl font-bold text-sage-700">{st==='setup'?'הגדרת סיסמת כניסה':'אתר ניהול פגישות וסיכומים — כניסה'}</h1>
   <input type="password" autoFocus className={inp} placeholder="סיסמה" value={p} onChange={e=>{setP(e.target.value);setErr('')}} onKeyDown={ek}/>
   {st==='setup'&&<input type="password" className={inp} placeholder="אימות סיסמה" value={p2} onChange={e=>{setP2(e.target.value);setErr('')}} onKeyDown={ek}/>}
   <label className="flex items-start gap-2 text-right text-sm text-slate-600 cursor-pointer"><input type="checkbox" className="mt-1 w-4 h-4 accent-sage-600 shrink-0" checked={ack} onChange={e=>{setAck(e.target.checked);setErr('')}}/><span>אני מאשרת את <a href="privacy.html" target="_blank" rel="noopener" className="underline text-sage-700">מדיניות הפרטיות</a></span></label>
   <p className="text-xs text-slate-400 text-right">האישור מתייחס למדיניות האתר בלבד. אין להזין ביומן שמות או פרטים מזהים של מטופלים.</p>
   {err&&<div className="text-sm text-rose-600">{err}</div>}<button className={pri+' w-full disabled:opacity-50'} disabled={!ack} onClick={go}>{st==='setup'?'שמירה וכניסה':'כניסה'}</button>
   <a href="privacy.html" target="_blank" rel="noopener" className="block text-xs text-slate-400 hover:text-sage-600 underline">מדיניות פרטיות</a></div></div>}
-const IC={cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',users:'<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M21 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',plus:'<path d="M12 5v14M5 12h14"/>',check:'<path d="M20 6 9 17l-5-5"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',spark:'<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',print:'<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',dots:'<circle cx="12" cy="5" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.8" fill="currentColor" stroke="none"/>'};
+const IC={cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',users:'<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M21 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',plus:'<path d="M12 5v14M5 12h14"/>',check:'<path d="M20 6 9 17l-5-5"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',spark:'<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',print:'<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',leaf:'<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',dots:'<circle cx="12" cy="5" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.8" fill="currentColor" stroke="none"/>'};
 const I=({n,s=18})=><svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" dangerouslySetInnerHTML={{__html:IC[n]}}/>;
 const inp='w-full rounded-2xl border border-sage-200 bg-white px-4 py-2.5 outline-none focus:border-sage-500';
 const btn='rounded-full px-5 py-2 font-medium transition ';
@@ -197,7 +198,7 @@ function App({onLock}){
  const NavB=({id,ic,t})=><button onClick={()=>{setPage(id);setNav(false)}} className={`flex items-center gap-3 w-full rounded-full px-5 py-3 text-right font-medium transition ${page===id?'bg-sage-600 text-white':'text-slate-600 hover:bg-sage-100'}`}><I n={ic}/>{t}</button>;
  return <div className="min-h-screen flex">
   <aside className={`fixed md:static z-30 inset-y-0 right-0 w-64 m-0 md:m-4 md:rounded-3xl bg-white soft p-5 flex flex-col gap-2 transition-transform ${nav?'':'translate-x-full md:translate-x-0'}`}>
-   <div className="text-xl font-bold text-sage-700 mb-4 px-2">🌿 אתר ניהול פגישות וסיכומים</div>
+   <div className="text-xl font-bold text-sage-700 mb-4 px-2 flex items-center gap-2"><I n="leaf" s={20}/>אתר ניהול פגישות וסיכומים</div>
    <NavB id="cal" ic="cal" t="יומן ופגישות"/><NavB id="clients" ic="users" t="מטופלים"/><NavB id="sums" ic="file" t="סיכומי פגישות"/>
    <div className="mt-auto pt-4 text-center"><a href="privacy.html" target="_blank" rel="noopener" className="text-xs text-slate-400 hover:text-sage-600 underline">מדיניות פרטיות</a></div></aside>
   <main className="flex-1 min-w-0 p-4 md:py-4 md:pl-4 md:pr-0">
@@ -223,7 +224,7 @@ function App({onLock}){
   {modal?.t==='settings'&&<Settings {...{db,up,setDb,toast,sync,connect,saveDrive,pull:()=>eng.pull().catch(()=>{}),eng,localCopies,unsaved,setCopies:list=>{try{localStorage.setItem(RECOVERY,JSON.stringify(list))}catch{}showLocalCopies(list)},onClose:()=>setModal(null)}}/>}
   {plan&&<Confirm {...plan} onYes={confirmDeletion} onClose={()=>setDeletion(null)}/>}
   <div className="fixed bottom-4 left-4 z-50 space-y-2">{toasts.map(t=><div key={t.id} className="soft bg-white border border-sage-200 rounded-full px-5 py-3 flex items-center gap-2 text-sage-700"><I n="bell"/>{t.msg}</div>)}</div>
-  {offline&&<div role="alert" className="fixed top-0 inset-x-0 z-50 bg-rose-600 text-white text-center text-sm font-medium py-2 px-4 noprint">{BANNER_OFFLINE_TEXT}</div>}
+  {offline&&<div role="alert" className="fixed top-0 inset-x-0 z-50 bg-rose-600 text-white text-center text-sm font-medium py-2 px-4 noprint">{(unsaved||sync.s==='saving')?BANNER_OFFLINE_TEXT:BANNER_OFFLINE_CLEAN_TEXT}</div>}
   {sync.s==='fork'&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="soft bg-white rounded-3xl p-6 w-full max-w-md space-y-4 text-center">
    <div className="text-2xl">⚠️</div><h2 className="text-lg font-bold text-slate-700">שתי גרסאות נכתבו במקביל</h2>
    <p className="text-sm text-slate-600 text-right">שני מכשירים שמרו באותו הרגע. שתי הגרסאות קיימות ולא נדרסו. בחרו איזו גרסה תמשיך מכאן — השנייה נשארת זמינה בגיבויים:</p>
