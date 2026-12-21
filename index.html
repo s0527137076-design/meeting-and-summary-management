@@ -91,7 +91,7 @@ function holdLocal(d,driveData){
 function pruneCopies(){const all=localJson(RECOVERY,[]),kept=all.filter(x=>Date.now()-x.date<PREV);if(kept.length!==all.length)localStorage.setItem(RECOVERY,JSON.stringify(kept));return kept}
 // הנוסח אושר על ידי המשתמש (17.12.26) למצב שיש שינויים שלא נשמרו. במצב אופליין נקי מוצג נוסח נאמן למצב (ממתין לאישור המשתמש).
 const UNSAVED_TEXT='יש שינויים שלא נשמרו';
-const BANNER_OFFLINE_TEXT=<>עבודה במצב אופליין, <strong>{UNSAVED_TEXT}</strong>, שמור לפני סגירה</>;
+const BANNER_OFFLINE_TEXT=<>עבודה במצב אופליין, <strong>{UNSAVED_TEXT}</strong>, אל תסגור את החלון</>;
 const BANNER_OFFLINE_CLEAN_TEXT='עבודה במצב אופליין, אין שינויים ממתינים לסנכרון';
 
 function Gate(){const g=()=>{try{return localStorage.getItem('tp_pw')}catch(e){return null}};
@@ -201,7 +201,7 @@ function App({onLock}){
  const unsaved=eng.isPending(db)||(!eng.getLinked()&&(()=>{try{const m=localJson(META2,null);return !!(m&&m.tag!==signature(db))}catch{return false}})());
  const hasSummaryDraft=summaryDirty||db.appts.some(a=>readSummaryDraft(a.id,db.sums[a.id])!==null);
  const showUnsaved=localWriteError||formDirty||hasSummaryDraft||unsaved||sync.s==='saving';
- const unsavedDetail=localWriteError?'לא ניתן לשמור במכשיר. אין לסגור את הדף לפני שמירת עותק.':formDirty?'כדי לשמור את העריכה בטופס, לחצו על "שמירה".':offline?BANNER_OFFLINE_TEXT:['err','off','conflict','fork','folderConflict','fileConflict'].includes(sync.s)?'השינויים עדיין לא סונכרנו ל-Drive. בדקו את מצב הסנכרון.':'השינויים עדיין לא סונכרנו ל-Drive.';
+ const unsavedDetail=localWriteError?'לא ניתן לשמור במכשיר. אין לסגור את הדף לפני שמירת עותק.':formDirty?'כדי לשמור את העריכה בטופס, לחצו על "שמירה".':offline?BANNER_OFFLINE_TEXT:['err','off','conflict','fork','folderConflict','fileConflict'].includes(sync.s)?'השינויים עדיין לא סונכרנו ל-Drive. בדקו את מצב הסנכרון.':'השינויים עדיין לא סונכרנו ל-Drive. אל תסגור את החלון.';
  const showSyncError=!offline&&linkedOnce&&sync.s==='err';
  const toolbarUnsaved=hasSummaryDraft||unsaved||localWriteError;
  useEffect(()=>eng.subscribe(showSync),[]);
