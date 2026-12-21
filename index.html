@@ -19,6 +19,11 @@
 <style>
 body{font-family:'Heebo',sans-serif;background:#FAF9F6;color:#475569}
 body.privacy .priv{filter:blur(7px);user-select:none}
+.clinic-app[data-warning]{--warning-height:4rem;padding-top:var(--warning-height)}
+.clinic-app[data-warning] .clinic-modal{top:var(--warning-height)}
+.clinic-app[data-warning] .clinic-modal-panel{max-height:min(92vh,calc(100dvh - var(--warning-height) - 2rem))}
+@media(max-width:767px){.clinic-app[data-warning] .clinic-nav{top:var(--warning-height)}}
+@media print{.clinic-app[data-warning]{padding-top:0}}
 .soft{box-shadow:0 8px 30px rgba(100,133,105,.10)}
 .calendar-days{grid-template-columns:repeat(7,minmax(0,1fr))}
 .calendar-day.is-saturday{background:#E3EBDF}
@@ -85,7 +90,8 @@ function holdLocal(d,driveData){
 }
 function pruneCopies(){const all=localJson(RECOVERY,[]),kept=all.filter(x=>Date.now()-x.date<PREV);if(kept.length!==all.length)localStorage.setItem(RECOVERY,JSON.stringify(kept));return kept}
 // הנוסח אושר על ידי המשתמש (17.12.26) למצב שיש שינויים שלא נשמרו. במצב אופליין נקי מוצג נוסח נאמן למצב (ממתין לאישור המשתמש).
-const BANNER_OFFLINE_TEXT='עבודה במצב אופליין, יש שינויים שלא נשמרו, שמור לפני סגירה';
+const UNSAVED_TEXT='יש שינויים שלא נשמרו';
+const BANNER_OFFLINE_TEXT=<>עבודה במצב אופליין, <strong>{UNSAVED_TEXT}</strong>, שמור לפני סגירה</>;
 const BANNER_OFFLINE_CLEAN_TEXT='עבודה במצב אופליין, אין שינויים ממתינים לסנכרון';
 
 function Gate(){const g=()=>{try{return localStorage.getItem('tp_pw')}catch(e){return null}};
@@ -113,13 +119,13 @@ const isEmpty=d=>!((d.clients||[]).length||(d.appts||[]).length||Object.keys(d.s
 function seed(){return{clients:[],appts:[],sums:{},notif:{on:false,lead:15},key:'',demo:false,notified:{}}}
 function load(){let d;try{const r=localStorage.getItem(LS);if(r)d=JSON.parse(r)}catch(e){}d=d||seed();d.clients=assignPatientColors(d.clients);d.gcid=DEF_CID;return d}
 
-function Modal({title,onClose,children,wide,id}){return <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/30 p-4 noprint-bg" onMouseDown={e=>e.target===e.currentTarget&&onClose()}>
- <div id={id} className={`soft bg-white rounded-3xl p-6 w-full max-h-[92vh] overflow-auto ${wide?'max-w-5xl':'max-w-lg'}`}>
+function Modal({title,onClose,children,wide,id}){return <div className="clinic-modal fixed inset-0 z-40 flex items-center justify-center bg-slate-900/30 p-4 noprint-bg" onMouseDown={e=>e.target===e.currentTarget&&onClose()}>
+ <div id={id} className={`clinic-modal-panel soft bg-white rounded-3xl p-6 w-full max-h-[92vh] overflow-auto ${wide?'max-w-5xl':'max-w-lg'}`}>
  <div className="flex items-center justify-between mb-4"><h2 className="text-xl font-bold text-slate-700">{title}</h2><button className="noprint p-2 rounded-full hover:bg-sage-50" onClick={onClose}><I n="x"/></button></div>{children}</div></div>}
 
 function DriveGate({sync,onConnect,onCreate,onChoose,onPickFolder,onPickFile,onApproveLink}){
  const [link,setLink]=useState('');
- return <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#FAF9F6] p-4"><div className="soft bg-white rounded-3xl p-8 w-full max-w-md space-y-4 text-center">
+ return <div className="clinic-modal fixed inset-0 z-40 flex items-center justify-center bg-[#FAF9F6] p-4"><div className="soft bg-white rounded-3xl p-8 w-full max-w-md space-y-4 text-center">
   <div className="text-3xl">☁️</div><h1 className="text-xl font-bold text-sage-700">חיבור ל-Google Drive</h1>
   {sync.s==='connecting'&&<p className="text-slate-600">⏳ מתחבר ל-Drive…</p>}
   {sync.s==='off'&&<><p className="text-sm text-slate-600 text-right">היומן נפתח לעריכה רק אחרי חיבור לחשבון Google וזיהוי תיקיית הגיבוי, כדי שלא תיווצר הנחת שמירה שגויה.</p><button className={pri+' w-full'} onClick={onConnect}>התחברות ל-Drive</button></>}
@@ -139,16 +145,40 @@ function DriveGate({sync,onConnect,onCreate,onChoose,onPickFolder,onPickFile,onA
    {(sync.files||[]).map(f=><button key={f.id} className={sec+' w-full text-sm'} onClick={()=>onPickFile(f.id)}>קובץ מ-{new Date(f.createdTime).toLocaleString('he-IL')}</button>)}</div>}
  </div></div>}
 
+const summaryData=raw=>({free:raw?.free??'',sec:{obs:'',main:'',int:'',next:'',...raw?.sec}});
+function readSummaryDraft(id,stored){
+ try{const draft=localJson('tp_draft_'+id,null);if(!record(draft))return null;
+  const base=summaryData(stored),next=summaryData({free:draft.free??base.free,sec:{...base.sec,...draft.sec}});
+  return JSON.stringify(stable(next))===JSON.stringify(stable(base))?null:next;
+ }catch{return null}
+}
+function WarningBubble({title,detail,onRetry}){
+ const bar=useRef(null);
+ useEffect(()=>{
+  const node=bar.current,parent=node.parentElement;
+  const size=()=>parent.style.setProperty('--warning-height',`${node.offsetHeight}px`);
+  size();const observer=window.ResizeObserver?new ResizeObserver(size):null;observer?.observe(node);
+  return()=>{observer?.disconnect();parent.style.removeProperty('--warning-height')};
+ },[]);
+ return <div ref={bar} className="pointer-events-none fixed top-0 inset-x-0 z-[70] flex justify-center px-3 py-2 noprint">
+  <div role="alert" className="pointer-events-auto max-w-2xl rounded-[2rem] border border-rose-800 bg-rose-700 text-white text-center px-5 py-2 shadow-lg">
+   {title&&<p className="font-bold">{title}</p>}{(detail||onRetry)&&<p className={title?'text-xs sm:text-sm':'text-sm font-medium'}>{detail}{onRetry&&<button type="button" className="underline font-bold ms-2" onClick={onRetry}>התחברות מחדש</button>}</p>}
+  </div>
+ </div>;
+}
+
 function App({onLock}){
  const [initial]=useState(load),[db,renderDb]=useState(initial),[page,setPage]=useState('cal'),[month,setMonth]=useState(()=>{const t=new Date();return new Date(t.getFullYear(),t.getMonth(),1)});
- const [modal,setModal]=useState(null),[priv,setPriv]=useState(false),[toasts,setToasts]=useState([]),[nav,setNav]=useState(false),[pop,setPop]=useState(false);
+ const [modal,putModal]=useState(null),[priv,setPriv]=useState(false),[toasts,setToasts]=useState([]),[nav,setNav]=useState(false),[pop,setPop]=useState(false);
+ const [formDirty,setFormDirty]=useState(false),[summaryDirty,setSummaryDirty]=useState(false);
+ const setModal=value=>{setFormDirty(false);setSummaryDirty(false);putModal(value)};
  const dbRef=useRef(initial),active=useRef(true),timer=useRef(null);
  const [sync,showSync]=useState({s:'off',m:''}),[localCopies,showLocalCopies]=useState(()=>{try{return pruneCopies()}catch{return []}});
  const [offline,setOffline]=useState(()=>typeof navigator!=='undefined'&&!navigator.onLine),[linkedOnce,setLinkedOnce]=useState(false),[localWriteError,setLocalWriteError]=useState(false);
  const fail=e=>showSync({s:'err',m:e.message||'לא ניתן להשלים סנכרון.'});
  const setDb=change=>{const d=typeof change==='function'?change(dbRef.current):change;dbRef.current=d;
-  try{localStorage.setItem(LS,JSON.stringify(d));setLocalWriteError(false)}catch{setLocalWriteError(true);eng.disconnect();fail(problem('לא ניתן לשמור בדפדפן. הסנכרון הופסק.'))}
-  renderDb(d)
+  let stored=true;try{localStorage.setItem(LS,JSON.stringify(d));setLocalWriteError(false)}catch{stored=false;setLocalWriteError(true);eng.disconnect();fail(problem('לא ניתן לשמור בדפדפן. הסנכרון הופסק.'))}
+  renderDb(d);return stored
  };
  const up=f=>setDb(d=>({...d,...(typeof f==='function'?f(d):f)}));
  function fromDrive(data){const current=dbRef.current;const next={...data,key:current.key||'',gcid:current.gcid,notified:current.notified||{}};
@@ -169,6 +199,11 @@ function App({onLock}){
  const saveDrive=()=>eng.canSave()&&eng.isPending(dbRef.current)&&eng.save(dbRef.current).catch(()=>{});
  const connect=()=>eng.start().catch(()=>{});
  const unsaved=eng.isPending(db)||(!eng.getLinked()&&(()=>{try{const m=localJson(META2,null);return !!(m&&m.tag!==signature(db))}catch{return false}})());
+ const hasSummaryDraft=summaryDirty||db.appts.some(a=>readSummaryDraft(a.id,db.sums[a.id])!==null);
+ const showUnsaved=localWriteError||formDirty||hasSummaryDraft||unsaved||sync.s==='saving';
+ const unsavedDetail=localWriteError?'לא ניתן לשמור במכשיר. אין לסגור את הדף לפני שמירת עותק.':formDirty?'כדי לשמור את העריכה בטופס, לחצו על "שמירה".':offline?BANNER_OFFLINE_TEXT:['err','off','conflict','fork','folderConflict','fileConflict'].includes(sync.s)?'השינויים עדיין לא סונכרנו ל-Drive. בדקו את מצב הסנכרון.':'השינויים עדיין לא סונכרנו ל-Drive.';
+ const showSyncError=!offline&&linkedOnce&&sync.s==='err';
+ const toolbarUnsaved=hasSummaryDraft||unsaved||localWriteError;
  useEffect(()=>eng.subscribe(showSync),[]);
  useEffect(()=>{if(sync.network)setOffline(true);if(sync.s==='ok'){setOffline(false);try{localStorage.setItem('tp_sync','1')}catch(e){}}if(sync.s==='ok')setLinkedOnce(true)},[sync]);
  useEffect(()=>{const on=()=>{setOffline(false);if(eng.getLinked()&&navigator.onLine!==false)connect()},off=()=>setOffline(true);
@@ -199,9 +234,9 @@ function App({onLock}){
  };
 
  const NavB=({id,ic,t})=><button onClick={()=>{setPage(id);setNav(false)}} className={`flex items-center gap-3 w-full rounded-full px-5 py-3 text-right font-medium transition ${page===id?'bg-sage-600 text-white':'text-slate-600 hover:bg-sage-100'}`}><I n={ic}/>{t}</button>;
- return <div className="min-h-screen flex">
+ return <div className="clinic-app min-h-screen flex" data-warning={(showUnsaved||showSyncError||offline)?'':undefined}>
   {linkedOnce&&<>
-  <aside className={`fixed md:static z-30 inset-y-0 right-0 w-64 m-0 md:m-4 md:rounded-3xl bg-white soft p-5 flex flex-col gap-2 transition-transform ${nav?'':'translate-x-full md:translate-x-0'}`}>
+  <aside className={`clinic-nav fixed md:static z-30 inset-y-0 right-0 w-64 m-0 md:m-4 md:rounded-3xl bg-white soft p-5 flex flex-col gap-2 transition-transform ${nav?'':'translate-x-full md:translate-x-0'}`}>
    <div className="text-xl font-bold text-sage-700 mb-4 px-2 flex items-center gap-2"><I n="leaf" s={20}/>אתר ניהול פגישות וסיכומים</div>
    <NavB id="cal" ic="cal" t="יומן ופגישות"/><NavB id="clients" ic="users" t="מטופלים"/><NavB id="sums" ic="file" t="סיכומי פגישות"/>
    <div className="mt-auto pt-4 text-center"><a href="privacy.html" target="_blank" rel="noopener" className="text-xs text-slate-400 hover:text-sage-600 underline">מדיניות פרטיות</a></div></aside>
@@ -217,26 +252,24 @@ function App({onLock}){
       <label className="flex items-center justify-between"><span>הצג שם מטופל בהתראה</span><input type="checkbox" className="w-5 h-5 accent-sage-600" checked={db.notif.names!==false} onChange={e=>up({notif:{...db.notif,names:e.target.checked}})}/></label>
       <button className={sec+' w-full'} onClick={testN}>שלח התראת בדיקה</button>
       <p className="text-xs text-slate-500">{'Notification' in window?{granted:'ההרשאה אושרה ✓',denied:'ההרשאה נחסמה — יש לאפשר בהגדרות האתר בדפדפן',default:'טרם אושרה הרשאה — לחצי "אפשר התראות במחשב"'}[Notification.permission]:'הדפדפן אינו תומך בהתראות'}. ההתראות מגיעות רק כשהאתר פתוח בדפדפן. באייפון: הוסיפי את האתר למסך הבית.</p></div>}</div>
-    <button onClick={()=>setModal({t:'settings'})} className={sec+' flex items-center gap-2'}><I n="gear"/>הגדרות וגיבוי</button><button onClick={()=>['ok','saving','connecting','conflict'].includes(sync.s)||!db.gcid?setModal({t:'settings'}):connect()} className={sec}>{offline?'אופליין | שמירה מקומית':sync.s==='ok'&&unsaved?'⏳ ממתין לסנכרון':{off:'☁️ התחברות',connecting:'☁️ מתחבר…',ok:'✓ נשמר ב-Drive',saving:'☁️ שומר…',err:offline?'☁️ אופליין | שמירה מקומית':'☁️ התחברות מחדש',conflict:'⚠️ התנגשות בין מכשירים',fork:'⚠️ שתי גרסאות מקבילות',folderDecision:'☁️ נדרש חיבור',folderConflict:'⚠️ כמה תיקיות',fileConflict:'⚠️ כמה קבצים'}[sync.s]||'☁️'}</button><button onClick={onLock} className={sec}>🔒 נעילה</button></div>
+    <button onClick={()=>setModal({t:'settings'})} className={sec+' flex items-center gap-2'}><I n="gear"/>הגדרות וגיבוי</button><button onClick={()=>['ok','saving','connecting','conflict'].includes(sync.s)||!db.gcid?setModal({t:'settings'}):connect()} className={sec}>{offline?'אופליין | שמירה מקומית':sync.s==='ok'&&toolbarUnsaved?'⏳ ממתין לסנכרון':{off:'☁️ התחברות',connecting:'☁️ מתחבר…',ok:'✓ נשמר ב-Drive',saving:'☁️ שומר…',err:offline?'☁️ אופליין | שמירה מקומית':'☁️ התחברות מחדש',conflict:'⚠️ התנגשות בין מכשירים',fork:'⚠️ שתי גרסאות מקבילות',folderDecision:'☁️ נדרש חיבור',folderConflict:'⚠️ כמה תיקיות',fileConflict:'⚠️ כמה קבצים'}[sync.s]||'☁️'}</button><button onClick={onLock} className={sec}>🔒 נעילה</button></div>
    {page==='cal'&&<Cal {...{db,month,setMonth,setModal,cname}}/>}
    {page==='clients'&&<Clients {...{db,setModal,setDeletion}}/>}
    {page==='sums'&&<Sums {...{db,setModal,cname,setDeletion}}/>}
   </main>
-  {modal?.t==='appt'&&<ApptModal {...{db,a:modal.a,onSave:saveAppt,onDel:id=>setDeletion({kind:'appt',id}),onClose:()=>setModal(null)}}/>}
-  {modal?.t==='sum'&&<SumModal {...{db,up,a:modal.a,cname,onClose:()=>setModal(null),openSettings:()=>setModal({t:'settings'})}}/>}
-  {modal?.t==='client'&&<ClientModal {...{c:modal.c,onClose:()=>setModal(null),onSave:c=>{up({clients:db.clients.some(x=>x.id===c.id)?db.clients.map(x=>x.id===c.id?c:x):assignPatientColors([...db.clients,{...c,id:uid()}])});setModal(null)}}}/>}
-  {modal?.t==='settings'&&<Settings {...{db,up,setDb,toast,sync,connect,saveDrive,pull:()=>eng.pull().catch(()=>{}),eng,localCopies,unsaved,setCopies:list=>{try{localStorage.setItem(RECOVERY,JSON.stringify(list))}catch{}showLocalCopies(list)},onClose:()=>setModal(null)}}/>}
+  {modal?.t==='appt'&&<ApptModal {...{db,a:modal.a,onDirty:setFormDirty,onSave:saveAppt,onDel:id=>setDeletion({kind:'appt',id}),onClose:()=>setModal(null)}}/>}
+  {modal?.t==='sum'&&<SumModal {...{db,up,a:modal.a,cname,onDirty:setSummaryDirty,onClose:()=>setModal(null),openSettings:()=>setModal({t:'settings'})}}/>}
+  {modal?.t==='client'&&<ClientModal {...{c:modal.c,onDirty:setFormDirty,onClose:()=>setModal(null),onSave:c=>{up({clients:db.clients.some(x=>x.id===c.id)?db.clients.map(x=>x.id===c.id?c:x):assignPatientColors([...db.clients,{...c,id:uid()}])});setModal(null)}}}/>}
+  {modal?.t==='settings'&&<Settings {...{db,up,setDb,toast,sync,connect,saveDrive,pull:()=>eng.pull().catch(()=>{}),eng,localCopies,unsaved:toolbarUnsaved,setCopies:list=>{try{localStorage.setItem(RECOVERY,JSON.stringify(list))}catch{}showLocalCopies(list)},onClose:()=>setModal(null)}}/>}
   {plan&&<Confirm {...plan} onYes={confirmDeletion} onClose={()=>setDeletion(null)}/>}
   </>}
   <div className="fixed bottom-4 left-4 z-50 space-y-2">{toasts.map(t=><div key={t.id} className="soft bg-white border border-sage-200 rounded-full px-5 py-3 flex items-center gap-2 text-sage-700"><I n="bell"/>{t.msg}</div>)}</div>
-  {localWriteError&&<div role="alert" className="fixed top-0 inset-x-0 z-[60] bg-rose-700 text-white text-center text-sm py-2 px-4 noprint">לא ניתן לשמור במכשיר. השינויים לא נשמרו. אין לסגור את הדף לפני שמירת עותק.</div>}
-  {!offline&&!localWriteError&&linkedOnce&&sync.s==='err'&&<div role="alert" className="fixed top-0 inset-x-0 z-50 bg-rose-600 text-white text-center text-sm py-2 px-4 noprint">{sync.m} <button className="underline font-bold ms-2" onClick={connect}>התחברות מחדש</button></div>}
-  {offline&&!localWriteError&&<div role="alert" className="fixed top-0 inset-x-0 z-50 bg-rose-600 text-white text-center text-sm font-medium py-2 px-4 noprint">{(unsaved||sync.s==='saving')?BANNER_OFFLINE_TEXT:BANNER_OFFLINE_CLEAN_TEXT}</div>}
-  {sync.s==='fork'&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="soft bg-white rounded-3xl p-6 w-full max-w-md space-y-4 text-center">
+  {showUnsaved?<WarningBubble title={offline&&!localWriteError&&!formDirty?null:UNSAVED_TEXT} detail={unsavedDetail} onRetry={showSyncError&&!localWriteError?connect:null}/>:showSyncError?<WarningBubble detail={sync.m} onRetry={connect}/>:offline?<WarningBubble detail={BANNER_OFFLINE_CLEAN_TEXT}/>:null}
+  {sync.s==='fork'&&<div className="clinic-modal fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="soft bg-white rounded-3xl p-6 w-full max-w-md space-y-4 text-center">
    <div className="text-2xl">⚠️</div><h2 className="text-lg font-bold text-slate-700">שתי גרסאות נכתבו במקביל</h2>
    <p className="text-sm text-slate-600 text-right">שני מכשירים שמרו באותו הרגע. שתי הגרסאות קיימות ולא נדרסו. בחרו איזו גרסה תמשיך מכאן — השנייה נשארת זמינה בגיבויים:</p>
    {(sync.revisions||[]).map(r=><button key={r.id} className={sec+' w-full text-sm'} onClick={()=>eng.resolveFork(r.id).catch(()=>{})}>גרסה מ-{new Date(r.createdTime).toLocaleString('he-IL')}</button>)}</div></div>}
-  {sync.s==='conflict'&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="soft bg-white rounded-3xl p-6 w-full max-w-md space-y-4 text-center">
+  {sync.s==='conflict'&&<div className="clinic-modal fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4"><div className="soft bg-white rounded-3xl p-6 w-full max-w-md space-y-4 text-center">
    <div className="text-2xl">⚠️</div><h2 className="text-lg font-bold text-slate-700">התנגשות בין המכשיר ל-Drive</h2>
    <p className="text-sm text-slate-600 text-right">הנתונים ב-Drive והנתונים במכשיר השתנו בנפרד. שתי הגרסאות נשמרו — גרסת המכשיר נשמרה גם בעותקי הביטחון. בחרו איזו גרסה להשאיר:</p>
    <button className={pri+' w-full'} onClick={()=>eng.useRemote().catch(()=>{})}>טעינת גרסת Drive</button>
@@ -266,8 +299,8 @@ function Cal({db,month,setMonth,setModal,cname}){
      <span className="flex min-w-0 items-center gap-0.5"><span aria-hidden="true" className={`hidden md:inline-block shrink-0 size-1.5 rounded-full ${statusDot[a.status]||'bg-slate-400'}`}/><bdi dir="ltr" className="shrink-0">{a.start}</bdi><span className="priv truncate hidden md:inline">{cname(a.client)}</span></span>
      <button title="סיכום פגישה" onClick={e=>{e.stopPropagation();setModal({t:'sum',a})}} className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center ${has?'bg-white text-sage-700':'bg-sage-600 text-white'}`}><I n={has?'check':'plus'} s={12}/></button></div>})}</div></div>})}</div></div>}
 
-function ApptModal({db,a,onSave,onDel,onClose}){
- const [f,setF]=useState(a),[q,setQ]=useState(''),s=(k,v)=>setF({...f,[k]:v});
+function ApptModal({db,a,onSave,onDel,onClose,onDirty}){
+ const [f,setF]=useState(a),[q,setQ]=useState(''),s=(k,v)=>{const next={...f,[k]:v};setF(next);onDirty(Object.keys(next).some(key=>next[key]!==a[key]))};
  const list=db.clients.filter(c=>c.name.includes(q));
  const validDate=s=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const[y,m,d]=s.split('-').map(Number),dt=new Date(y,m-1,d);return dt.getFullYear()===y&&dt.getMonth()===m-1&&dt.getDate()===d};
  const validTime=s=>/^\d{2}:\d{2}$/.test(s)&&+s.slice(0,2)<24&&+s.slice(3)<60;
@@ -282,17 +315,21 @@ function ApptModal({db,a,onSave,onDel,onClose}){
   {!timesOk&&<div className="text-sm text-rose-600">יש להזין תאריך ושעות תקינים (הסיום אחרי ההתחלה) לפני השמירה.</div>}
   <div className="flex gap-2 pt-2"><button className={pri} disabled={!f.client||!timesOk} onClick={()=>onSave(f)}>שמירה</button>{f.id&&<button className={btn+'bg-rose-50 text-rose-600'} onClick={()=>onDel(a.id)}>מחיקה</button>}</div></div></Modal>}
 
-function SumModal({db,up,a,cname,onClose,openSettings}){
- const ex=db.sums[a.id]||{free:'',sec:{obs:'',main:'',int:'',next:''}},DRAFT='tp_draft_'+a.id;
- // A crash-killed tab never fires unmount: every keystroke also lands in a durable draft, restored here.
- const [f,setF]=useState(()=>{const base={free:ex.free,sec:{obs:'',main:'',int:'',next:'',...ex.sec}};try{const d=localStorage.getItem(DRAFT);if(d){const p=JSON.parse(d);if(p&&(p.free!==undefined||(p.sec&&Object.values(p.sec).some(Boolean))))return{free:p.free!==undefined?p.free:base.free,sec:{...base.sec,...(p.sec||{})}}}}catch(e){}return base}),[saved,setSaved]=useState(true);
- const [ai,setAi]=useState({busy:false,out:'',err:'',custom:''}),first=useRef(true),[po,setPo]=useState(true);
- const fRef=useRef(f),dirty=useRef(false);fRef.current=f;
- if(localStorage.getItem(DRAFT)&&!dirty.current&&JSON.stringify({free:f.free,sec:f.sec})!==JSON.stringify({free:ex.free,sec:{obs:'',main:'',int:'',next:'',...ex.sec}})){dirty.current=true}
- const ch=p=>{setF(p);setSaved(false);dirty.current=true;try{localStorage.setItem(DRAFT,JSON.stringify(p))}catch(e){}};
- useEffect(()=>{if(first.current){first.current=false;return}const t=setTimeout(()=>{up({sums:{...db.sums,[a.id]:f}});dirty.current=false;try{localStorage.removeItem(DRAFT)}catch(e){}setSaved(true)},800);return()=>clearTimeout(t)},[f]);
- // Fast close must not lose the last typed text: flush on unmount.
- useEffect(()=>()=>{if(dirty.current){const latest=fRef.current;up(d=>({sums:{...d.sums,[a.id]:latest}}));try{localStorage.removeItem(DRAFT)}catch(e){}}},[]);
+function SumModal({db,up,a,cname,onClose,openSettings,onDirty}){
+ const ex=db.sums[a.id],DRAFT='tp_draft_'+a.id;
+ // Persist before autosave so a terminated tab can recover the last keystroke.
+ const [recovered]=useState(()=>readSummaryDraft(a.id,ex));
+ const [f,setF]=useState(()=>recovered||summaryData(ex)),[saved,setSaved]=useState(!recovered);
+ const [ai,setAi]=useState({busy:false,out:'',err:'',custom:''}),[po,setPo]=useState(true);
+ const fRef=useRef(f),dirty=useRef(!!recovered);
+ const ch=p=>{fRef.current=p;dirty.current=true;setF(p);setSaved(false);onDirty(true);try{localStorage.setItem(DRAFT,JSON.stringify(p))}catch(e){}};
+ const flush=()=>{if(!dirty.current)return;const latest=fRef.current;
+  const stored=up(d=>({sums:{...d.sums,[a.id]:latest}}));dirty.current=false;
+  if(stored)try{localStorage.removeItem(DRAFT)}catch(e){}
+  return stored;
+ };
+ useEffect(()=>{if(!dirty.current)return;const t=setTimeout(()=>{const stored=flush();onDirty(false);setSaved(!!stored)},800);return()=>clearTimeout(t)},[f]);
+ useEffect(()=>()=>{flush()},[]);
  // Abrupt tab close: flush straight into the stored journal (React state may not run during unload).
  useEffect(()=>{const flushNow=()=>{if(!dirty.current)return;try{const raw=localStorage.getItem(LS),d=raw?JSON.parse(raw):null;if(d){d.sums={...d.sums,[a.id]:fRef.current};localStorage.setItem(LS,JSON.stringify(d));localStorage.removeItem(DRAFT)}}catch(e){}};
   addEventListener('beforeunload',flushNow);addEventListener('pagehide',flushNow);return()=>{removeEventListener('beforeunload',flushNow);removeEventListener('pagehide',flushNow)}},[]);
@@ -310,7 +347,7 @@ function SumModal({db,up,a,cname,onClose,openSettings}){
  const Q=[['סדר והרחב לסיכום קליני','סדר והרחב את ההערות הגולמיות לסיכום קליני מובנה עם הכותרות: תצפית כללית, תוכן מרכזי, התערבויות, המשך טיפול.'],['עידון ניסוח מקצועי','שפר את הניסוח הקליני למקצועי ותמציתי, מבלי לשנות את התוכן או להוסיף עובדות.'],['חלץ תמות מרכזיות','חלץ את התמות המרכזיות ונקודות להמשך טיפול כרשימה קצרה.']];
  return <Modal wide id="sheet" title="סיכום פגישה" onClose={onClose}>
   <div className="flex flex-wrap items-center justify-between gap-2 mb-4 bg-sage-50 rounded-2xl px-4 py-3"><div><b className="priv">{cname(a.client)}</b> · {fullDate(a.date)} · <span dir="ltr">{a.start}–{a.end}</span></div>
-   <div className="noprint flex items-center gap-2"><span className="text-xs text-slate-400">{saved?'נשמר ✓':'שומר…'}</span><button className={sec+' flex items-center gap-1'} onClick={()=>print()}><I n="print" s={16}/>הדפסה / PDF</button></div></div>
+   <div className="noprint flex items-center gap-2"><span className="text-xs text-slate-400">{saved?'נשמר בדפדפן ✓':'טרם נשמר בדפדפן'}</span><button className={sec+' flex items-center gap-1'} onClick={()=>print()}><I n="print" s={16}/>הדפסה / PDF</button></div></div>
   <div className="grid md:grid-cols-3 gap-4"><div className="md:col-span-2 space-y-3">
    <textarea className={inp+' priv min-h-[110px]'} placeholder="כתיבה חופשית…" value={f.free} onChange={e=>ch({...f,free:e.target.value})}/>
    {Object.keys(L).map(k=><div key={k}><label className="text-sm font-medium text-sage-700 ms-2">{L[k]}</label><textarea className={inp+' priv min-h-[70px]'} value={f.sec[k]} onChange={e=>ch({...f,sec:{...f.sec,[k]:e.target.value}})}/></div>)}</div>
@@ -368,7 +405,7 @@ function Menu({items,label}){
   {open&&<div className="absolute left-0 top-full z-20 soft bg-white rounded-2xl border border-sage-200 py-1 w-32 flex flex-col">
    {items.map(([t,f,danger])=><button type="button" key={t} className={`text-right px-4 min-h-11 text-sm hover:bg-sage-50 ${danger?'text-rose-700':'text-slate-700'}`} onClick={()=>{toggle.current.focus();setOpen(false);f()}}>{t}</button>)}</div>}</div>}
 
-function ClientModal({c,onClose,onSave}){const [f,setF]=useState({email:'',start:iso(new Date()),status:'פעיל',...(c||{name:'',phone:'',notes:''})}),k=(n,v)=>setF({...f,[n]:v});
+function ClientModal({c,onClose,onSave,onDirty}){const [base]=useState(()=>({email:'',start:iso(new Date()),status:'פעיל',...(c||{name:'',phone:'',notes:''})}));const [f,setF]=useState(base),k=(n,v)=>{const next={...f,[n]:v};setF(next);onDirty(Object.keys(next).some(key=>next[key]!==base[key]))};
  return <Modal title={c?'עריכת מטופל/ת':'מטופל/ת חדש/ה'} onClose={onClose}><div className="space-y-3">
   <input className={inp+' priv'} placeholder="שם מלא" value={f.name} onChange={e=>k('name',e.target.value)}/>
   <input className={inp+' priv'} placeholder="טלפון" value={f.phone} onChange={e=>k('phone',e.target.value)}/>
