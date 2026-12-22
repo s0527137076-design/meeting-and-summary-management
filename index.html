@@ -29,6 +29,23 @@ body.privacy .priv{filter:blur(7px);user-select:none}
 .calendar-day.is-saturday{background:#E3EBDF}
 .calendar-day.is-today{background:#FFF3BF;border-color:#C69B38}
 .calendar-day:not(.is-today):hover{box-shadow:inset 0 0 0 1px #C9D8C2}
+
+.calendar-day-number{font-size:1rem;font-weight:800;line-height:1.35;color:#334155}
+.calendar-day.compact{min-height:76px!important}
+.calendar-day.square{min-height:120px}
+.calendar-week-grid{grid-template-columns:repeat(7,minmax(0,1fr))}.calendar-week-grid>div{font-size:clamp(7px,1.55vw,12px);overflow-wrap:anywhere}
+.warning-bubble{background:rgba(190,24,24,.60)!important;border-color:rgba(153,27,27,.75)!important}
+@media(max-width:767px){.clinic-app{display:block}.clinic-app main{padding:.5rem!important}.calendar-days,.calendar-week-grid{gap:3px!important}.calendar-day{padding:2px!important;min-height:76px!important;border-radius:10px!important}.calendar-day-number{font-size:.95rem}.calendar-day .appointment-chip{font-size:9px!important}.clinic-modal{padding:.35rem!important}.clinic-modal-panel{max-height:calc(100dvh - .7rem)!important;border-radius:1.25rem!important;padding:1rem!important}.clinic-nav{max-width:min(84vw,18rem)}.clinic-toolbar{border-radius:1rem!important;justify-content:center}.clinic-toolbar button{font-size:.8rem;padding:.45rem .7rem}}
+@media(min-width:768px) and (max-width:1100px){.calendar-day{min-height:100px!important}.calendar-day .appointment-chip{font-size:10px!important}}
+body.dark-mode{background:#17211b!important;color:#e2e8f0!important}
+body.dark-mode .bg-white,body.dark-mode .clinic-nav,body.dark-mode .clinic-modal-panel{background:#243329!important;color:#e2e8f0!important}
+body.dark-mode .bg-sage-50,body.dark-mode .bg-\[\#F7F8F5\],body.dark-mode .bg-slate-50{background:#2d4033!important}
+body.dark-mode .text-slate-700,body.dark-mode .text-slate-600,body.dark-mode .text-slate-500,body.dark-mode .text-slate-400{color:#d2ddd4!important}
+body.dark-mode input,body.dark-mode textarea,body.dark-mode select{background:#1d2b22!important;color:#f1f5f9!important;border-color:#536b58!important}
+body.dark-mode .calendar-day{background:#293b2e!important;border-color:#405745!important}
+body.dark-mode .calendar-day.is-today{background:#514522!important}
+body.dark-mode .calendar-day.is-saturday{background:#334b39!important}
+body.dark-mode .border-sage-100,body.dark-mode .border-sage-200{border-color:#536b58!important}
 @media print{body *{visibility:hidden}#sheet,#sheet *{visibility:visible}#sheet{position:absolute;inset:0;max-height:none!important;box-shadow:none!important}.noprint{display:none!important}}
 </style>
 </head>
@@ -116,8 +133,8 @@ const btn='rounded-full px-5 py-2 font-medium transition ';
 const pri=btn+'bg-sage-600 text-white hover:bg-sage-700', sec=btn+'bg-sage-100 text-sage-700 hover:bg-sage-200';
 
 const isEmpty=d=>!((d.clients||[]).length||(d.appts||[]).length||Object.keys(d.sums||{}).length);
-function seed(){return{clients:[],appts:[],sums:{},notif:{on:false,lead:15},key:'',demo:false,notified:{}}}
-function load(){let d;try{const r=localStorage.getItem(LS);if(r)d=JSON.parse(r)}catch(e){}d=d||seed();d.clients=assignPatientColors(d.clients);d.gcid=DEF_CID;return d}
+function seed(){return{clients:[],appts:[],sums:{},notif:{on:false,lead:15},prefs:{theme:'light',view:'month',dayHeight:'square'},key:'',demo:false,notified:{}}}
+function load(){let d;try{const r=localStorage.getItem(LS);if(r)d=JSON.parse(r)}catch(e){}d=d||seed();d.prefs={theme:'light',view:'month',dayHeight:'square',...(d.prefs||{})};d.clients=assignPatientColors(d.clients);d.gcid=DEF_CID;return d}
 
 function Modal({title,onClose,children,wide,id}){return <div className="clinic-modal fixed inset-0 z-40 flex items-center justify-center bg-slate-900/30 p-4 noprint-bg" onMouseDown={e=>e.target===e.currentTarget&&onClose()}>
  <div id={id} className={`clinic-modal-panel soft bg-white rounded-3xl p-6 w-full max-h-[92vh] overflow-auto ${wide?'max-w-5xl':'max-w-lg'}`}>
@@ -161,7 +178,7 @@ function WarningBubble({title,detail,onRetry}){
   return()=>{observer?.disconnect();parent.style.removeProperty('--warning-height')};
  },[]);
  return <div ref={bar} className="pointer-events-none fixed top-0 inset-x-0 z-[70] flex justify-center px-3 py-2 noprint">
-  <div role="alert" className="pointer-events-auto max-w-2xl rounded-[2rem] border border-rose-800 bg-rose-700 text-white text-center px-5 py-2 shadow-lg">
+  <div role="alert" className="warning-bubble pointer-events-auto max-w-2xl rounded-[2rem] border border-rose-800 bg-rose-700 text-white text-center px-5 py-2 shadow-lg">
    {title&&<p className="font-bold">{title}</p>}{(detail||onRetry)&&<p className={title?'text-xs sm:text-sm':'text-sm font-medium'}>{detail}{onRetry&&<button type="button" className="underline font-bold ms-2" onClick={onRetry}>התחברות מחדש</button>}</p>}
   </div>
  </div>;
@@ -181,7 +198,7 @@ function App({onLock}){
   renderDb(d);return stored
  };
  const up=f=>setDb(d=>({...d,...(typeof f==='function'?f(d):f)}));
- function fromDrive(data){const current=dbRef.current;const next={...data,key:current.key||'',gcid:current.gcid,notified:current.notified||{}};
+ function fromDrive(data){const current=dbRef.current;const next={...data,key:data.key||current.key||'',gcid:current.gcid,notified:current.notified||{},prefs:{theme:'light',view:'month',dayHeight:'square',...(data.prefs||current.prefs||{})}};
   // Do not replace the visible local journal unless it can also be stored locally.
   localStorage.setItem(LS,JSON.stringify(next));dbRef.current=next;renderDb(next)
  }
@@ -212,6 +229,7 @@ function App({onLock}){
  useEffect(()=>{clearTimeout(timer.current);if(eng.canSave()&&eng.isPending(db)&&!offline)timer.current=setTimeout(saveDrive,2000);return()=>clearTimeout(timer.current)},[db,sync,offline]);
  useEffect(()=>{if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})},[]);
  useEffect(()=>{document.body.classList.toggle('privacy',priv)},[priv]);
+ useEffect(()=>{document.body.classList.toggle('dark-mode',db.prefs?.theme==='dark')},[db.prefs?.theme]);
  useEffect(()=>{const k=e=>{if(e.altKey&&e.key.toLowerCase()==='p'||e.altKey&&e.key==='פ'){e.preventDefault();setPriv(p=>!p)}};addEventListener('keydown',k);return()=>removeEventListener('keydown',k)},[]);
  const cname=id=>(db.clients.find(c=>c.id===id)||{name:'—'}).name;
  const chime=()=>{try{const c=new (window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.frequency.value=660;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+.8);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.8)}catch(e){}};
@@ -239,9 +257,9 @@ function App({onLock}){
   <aside className={`clinic-nav fixed md:static z-30 inset-y-0 right-0 w-64 m-0 md:m-4 md:rounded-3xl bg-white soft p-5 flex flex-col gap-2 transition-transform ${nav?'':'translate-x-full md:translate-x-0'}`}>
    <div className="text-xl font-bold text-sage-700 mb-4 px-2 flex items-center gap-2"><I n="leaf" s={20}/>אתר ניהול פגישות וסיכומים</div>
    <NavB id="cal" ic="cal" t="יומן ופגישות"/><NavB id="clients" ic="users" t="מטופלים"/><NavB id="sums" ic="file" t="סיכומי פגישות"/>
-   <div className="mt-auto pt-4 text-center"><a href="privacy.html" target="_blank" rel="noopener" className="text-xs text-slate-400 hover:text-sage-600 underline">מדיניות פרטיות</a></div></aside>
+   <div className="mt-auto pt-4 flex items-center justify-center gap-3"><a href="privacy.html" target="_blank" rel="noopener" className="text-xs text-slate-400 hover:text-sage-600 underline">מדיניות פרטיות</a><button type="button" aria-label="הגדרות תצוגה" title="הגדרות תצוגה" onClick={()=>setModal({t:'preferences'})} className="rounded-full p-2 text-sage-700 hover:bg-sage-100"><I n="gear" s={20}/></button></div></aside>
   <main className="flex-1 min-w-0 p-4 md:py-4 md:pl-4 md:pr-0">
-   <div className="flex flex-wrap items-center gap-2 mb-4 bg-white soft rounded-full px-4 py-2">
+   <div className="clinic-toolbar flex flex-wrap items-center gap-2 mb-4 bg-white soft rounded-full px-4 py-2">
     <button className="md:hidden p-2" onClick={()=>setNav(!nav)}><I n="menu"/></button><div className="flex-1"/>
     <button onClick={()=>setPriv(!priv)} className={btn+'flex items-center gap-2 '+(priv?'bg-sage-600 text-white':'bg-sage-100 text-sage-700')} title="Alt+P"><I n="eye"/>מצב פרטיות</button>
     <div className="relative"><button onClick={()=>setPop(!pop)} className={sec+' flex items-center gap-2'}><I n="bell"/>{db.notif.on?`התראות: ${db.notif.lead} דק׳`:'התראות כבויות'}</button>
@@ -252,7 +270,7 @@ function App({onLock}){
       <label className="flex items-center justify-between"><span>הצג שם מטופל בהתראה</span><input type="checkbox" className="w-5 h-5 accent-sage-600" checked={db.notif.names!==false} onChange={e=>up({notif:{...db.notif,names:e.target.checked}})}/></label>
       <button className={sec+' w-full'} onClick={testN}>שלח התראת בדיקה</button>
       <p className="text-xs text-slate-500">{'Notification' in window?{granted:'ההרשאה אושרה ✓',denied:'ההרשאה נחסמה — יש לאפשר בהגדרות האתר בדפדפן',default:'טרם אושרה הרשאה — לחצי "אפשר התראות במחשב"'}[Notification.permission]:'הדפדפן אינו תומך בהתראות'}. ההתראות מגיעות רק כשהאתר פתוח בדפדפן. באייפון: הוסיפי את האתר למסך הבית.</p></div>}</div>
-    <button onClick={()=>setModal({t:'settings'})} className={sec+' flex items-center gap-2'}><I n="gear"/>הגדרות וגיבוי</button><button onClick={()=>['ok','saving','connecting','conflict'].includes(sync.s)||!db.gcid?setModal({t:'settings'}):connect()} className={sec}>{offline?'אופליין | שמירה מקומית':sync.s==='ok'&&toolbarUnsaved?'⏳ ממתין לסנכרון':{off:'☁️ התחברות',connecting:'☁️ מתחבר…',ok:'✓ נשמר ב-Drive',saving:'☁️ שומר…',err:offline?'☁️ אופליין | שמירה מקומית':'☁️ התחברות מחדש',conflict:'⚠️ התנגשות בין מכשירים',fork:'⚠️ שתי גרסאות מקבילות',folderDecision:'☁️ נדרש חיבור',folderConflict:'⚠️ כמה תיקיות',fileConflict:'⚠️ כמה קבצים'}[sync.s]||'☁️'}</button><button onClick={onLock} className={sec}>🔒 נעילה</button></div>
+    <button onClick={()=>setModal({t:'settings'})} className={sec+' flex items-center gap-2'}><I n="file"/>גיבוי</button><button onClick={()=>['ok','saving','connecting','conflict'].includes(sync.s)||!db.gcid?setModal({t:'settings'}):connect()} className={sec}>{offline?'אופליין | שמירה מקומית':sync.s==='ok'&&toolbarUnsaved?'⏳ ממתין לסנכרון':{off:'☁️ התחברות',connecting:'☁️ מתחבר…',ok:'✓ נשמר ב-Drive',saving:'☁️ שומר…',err:offline?'☁️ אופליין | שמירה מקומית':'☁️ התחברות מחדש',conflict:'⚠️ התנגשות בין מכשירים',fork:'⚠️ שתי גרסאות מקבילות',folderDecision:'☁️ נדרש חיבור',folderConflict:'⚠️ כמה תיקיות',fileConflict:'⚠️ כמה קבצים'}[sync.s]||'☁️'}</button><button onClick={onLock} className={sec}>↪ יציאה</button></div>
    {page==='cal'&&<Cal {...{db,month,setMonth,setModal,cname}}/>}
    {page==='clients'&&<Clients {...{db,setModal,setDeletion}}/>}
    {page==='sums'&&<Sums {...{db,setModal,cname,setDeletion}}/>}
@@ -260,6 +278,7 @@ function App({onLock}){
   {modal?.t==='appt'&&<ApptModal {...{db,a:modal.a,onDirty:setFormDirty,onSave:saveAppt,onDel:id=>setDeletion({kind:'appt',id}),onClose:()=>setModal(null)}}/>}
   {modal?.t==='sum'&&<SumModal {...{db,up,a:modal.a,cname,onDirty:setSummaryDirty,onClose:()=>setModal(null),openSettings:()=>setModal({t:'settings'})}}/>}
   {modal?.t==='client'&&<ClientModal {...{c:modal.c,onDirty:setFormDirty,onClose:()=>setModal(null),onSave:c=>{up({clients:db.clients.some(x=>x.id===c.id)?db.clients.map(x=>x.id===c.id?c:x):assignPatientColors([...db.clients,{...c,id:uid()}])});setModal(null)}}}/>}
+  {modal?.t==='preferences'&&<DisplaySettings {...{db,up,onClose:()=>setModal(null)}}/>}
   {modal?.t==='settings'&&<Settings {...{db,up,setDb,toast,sync,connect,saveDrive,pull:()=>eng.pull().catch(()=>{}),eng,localCopies,unsaved:toolbarUnsaved,setCopies:list=>{try{localStorage.setItem(RECOVERY,JSON.stringify(list))}catch{}showLocalCopies(list)},onClose:()=>setModal(null)}}/>}
   {plan&&<Confirm {...plan} onYes={confirmDeletion} onClose={()=>setDeletion(null)}/>}
   </>}
@@ -279,25 +298,24 @@ function App({onLock}){
 
 function Cal({db,month,setMonth,setModal,cname}){
  const [today,setToday]=useState(()=>iso(new Date()));
- useEffect(()=>{
-  let timer;const update=()=>{clearTimeout(timer);const now=new Date(),next=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);setToday(iso(now));timer=setTimeout(update,next-now+50)};
-  update();document.addEventListener('visibilitychange',update);
-  return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',update)};
- },[]);
- const y=month.getFullYear(),m=month.getMonth(),first=new Date(y,m,1),last=new Date(y,m+1,0);
- const cells=[];for(let i=0;i<first.getDay();i++)cells.push(null);for(let d=1;d<=last.getDate();d++)cells.push(new Date(y,m,d));while(cells.length%7)cells.push(null);
- const h1=hd(first),h2=hd(last),hm=h1.month===h2.month?h1.month:`${h1.month}–${h2.month}`,hy=h1.year===h2.year?h1.year:`${h1.year}–${h2.year}`;
- return <div className="bg-white soft rounded-3xl p-4 md:p-6">
-  <div className="flex flex-wrap items-center gap-3 mb-4">
-   <div className="flex items-center gap-1"><button className={sec} onClick={()=>setMonth(new Date(y,m-1,1))}>›</button><button className={sec} onClick={()=>setMonth(new Date(y,m+1,1))}>‹</button><button className={pri} onClick={()=>{const t=new Date();setMonth(new Date(t.getFullYear(),t.getMonth(),1))}}>היום</button></div>
-   <h1 className="text-xl md:text-2xl font-bold text-slate-700">{first.toLocaleDateString('he-IL',{month:'long',year:'numeric'})} <span className="text-sage-600 font-medium">| {hm} {hy}</span></h1></div>
-  <div className="grid grid-cols-7 gap-1.5 text-center text-sm text-slate-500 mb-1.5">{['א','ב','ג','ד','ה','ו','ש'].map(d=><div key={d} className={d==='ש'?'rounded-lg bg-sage-100 text-sage-700 font-bold':''}>{d}׳</div>)}</div>
-  <div className="grid calendar-days gap-1.5">{cells.map((d,i)=>{if(!d)return <div key={i}/>;const k=iso(d),isT=k===today,isSat=d.getDay()===6,ap=db.appts.filter(a=>a.date===k).sort((a,b)=>a.start.localeCompare(b.start));
-   return <div key={i} onClick={()=>setModal({t:'appt',a:{date:k,start:'10:00',end:'10:50',status:'מתוכנן',label:'',client:db.clients[0]?.id||''}})} className={`min-h-[96px] md:min-h-[120px] min-w-0 rounded-xl md:rounded-2xl p-0.5 md:p-1.5 cursor-pointer calendar-day bg-[#F7F8F5] border-2 border-transparent ${isSat?'is-saturday':''} ${isT?'is-today':''}`}>
-    <div className="flex flex-wrap items-center justify-between gap-x-0.5 text-[10px] md:text-xs mb-1"><span className="font-bold text-slate-700" aria-current={isT?'date':undefined}>{d.getDate()}</span><span className="text-sage-700">{hd(d).day}</span>{isT&&<span className="rounded-full bg-amber-200 text-amber-950 font-bold px-1 md:px-2">היום</span>}</div>
-    <div className="space-y-1">{ap.map(a=>{const has=!!db.sums[a.id],c=db.clients.find(c=>c.id===a.client),tone=patientColor(c?.colorIndex??0);return <div key={a.id} onClick={e=>{e.stopPropagation();setModal({t:'appt',a})}} title={a.status} aria-label={`${cname(a.client)} · ${a.status} · ${a.start}`} className="rounded-lg md:rounded-full min-w-0 px-0.5 md:ps-1 md:pe-1 py-0.5 text-[9px] md:text-xs flex flex-wrap md:flex-nowrap items-center justify-center md:justify-between gap-x-1 border-s-2" style={{backgroundColor:tone.backgroundColor,borderInlineStartColor:tone.color,color:tone.color}}>
-     <span className="flex min-w-0 items-center gap-0.5"><span aria-hidden="true" className={`hidden md:inline-block shrink-0 size-1.5 rounded-full ${statusDot[a.status]||'bg-slate-400'}`}/><bdi dir="ltr" className="shrink-0">{a.start}</bdi><span className="priv truncate hidden md:inline">{cname(a.client)}</span></span>
-     <button title="סיכום פגישה" onClick={e=>{e.stopPropagation();setModal({t:'sum',a})}} className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center ${has?'bg-white text-sage-700':'bg-sage-600 text-white'}`}><I n={has?'check':'plus'} s={12}/></button></div>})}</div></div>})}</div></div>}
+ const [anchor,setAnchor]=useState(()=>new Date());
+ useEffect(()=>{let timer;const update=()=>{clearTimeout(timer);const now=new Date(),next=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);setToday(iso(now));timer=setTimeout(update,next-now+50)};update();document.addEventListener('visibilitychange',update);return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',update)}},[]);
+ const prefs={view:'month',dayHeight:'square',...(db.prefs||{})},week=prefs.view==='week';
+ const y=(week?anchor:month).getFullYear(),m=(week?anchor:month).getMonth(),first=new Date(y,m,1),last=new Date(y,m+1,0);
+ let cells=[];
+ if(week){const st=new Date(anchor);st.setDate(st.getDate()-st.getDay());for(let i=0;i<7;i++){const d=new Date(st);d.setDate(st.getDate()+i);cells.push(d)}}
+ else{for(let i=0;i<first.getDay();i++)cells.push(null);for(let d=1;d<=last.getDate();d++)cells.push(new Date(y,m,d));while(cells.length%7)cells.push(null)}
+ const h1=hd(week?cells[0]:first),h2=hd(week?cells[6]:last),hm=h1.month===h2.month?h1.month:`${h1.month}–${h2.month}`,hy=h1.year===h2.year?h1.year:`${h1.year}–${h2.year}`;
+ const move=n=>{if(week){const d=new Date(anchor);d.setDate(d.getDate()+n*7);setAnchor(d);setMonth(new Date(d.getFullYear(),d.getMonth(),1))}else setMonth(new Date(y,m+n,1))};
+ return <div className="bg-white soft rounded-3xl p-4 md:p-6 min-w-0">
+  <div className="flex flex-wrap items-center gap-3 mb-4"><div className="flex items-center gap-1"><button className={sec+' text-lg font-bold px-3'} aria-label="חודש או שבוע קודם" onClick={()=>move(-1)}>{'<'}</button><button className={sec+' text-lg font-bold px-3'} aria-label="חודש או שבוע הבא" onClick={()=>move(1)}>{'>'}</button><button className={pri} onClick={()=>{const t=new Date();setAnchor(t);setMonth(new Date(t.getFullYear(),t.getMonth(),1))}}>היום</button></div>
+   <h1 className="text-xl md:text-2xl font-bold text-slate-700">{week?`שבוע ${cells[0].toLocaleDateString('he-IL',{day:'numeric',month:'short'})}–${cells[6].toLocaleDateString('he-IL',{day:'numeric',month:'short'})}`:first.toLocaleDateString('he-IL',{month:'long',year:'numeric'})} <span className="text-sage-600 font-medium">| {hm} {hy}</span></h1></div>
+  <div className="grid calendar-week-grid grid-cols-7 gap-1.5 text-center text-xs md:text-sm text-slate-500 mb-1.5">{['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'].map((d,i)=><div key={d} className={i===6?'rounded-lg bg-sage-100 text-sage-700 font-bold':''}>{d}</div>)}</div>
+  <div className={`grid calendar-days ${week?'calendar-week-grid':''} gap-1.5`}>{cells.map((d,i)=>{if(!d)return <div key={i}/>;const k=iso(d),isT=k===today,isSat=d.getDay()===6,ap=db.appts.filter(a=>a.date===k).sort((a,b)=>a.start.localeCompare(b.start));
+   return <div key={i} onClick={()=>setModal({t:'appt',a:{date:k,start:'10:00',end:'10:50',status:'מתוכנן',label:'',client:db.clients[0]?.id||''}})} className={`min-h-[96px] md:min-h-[120px] min-w-0 rounded-xl md:rounded-2xl p-0.5 md:p-1.5 cursor-pointer calendar-day ${prefs.dayHeight==='compact'?'compact':'square'} bg-[#F7F8F5] border-2 border-transparent ${isSat?'is-saturday':''} ${isT?'is-today':''}`}>
+    <div className="flex flex-wrap items-center justify-between gap-x-0.5 text-[10px] md:text-xs mb-1"><span className="calendar-day-number" aria-current={isT?'date':undefined}>{d.getDate()}</span><span className="text-sage-700">{hd(d).day}</span>{isT&&<span className="rounded-full bg-amber-200 text-amber-950 font-bold px-1 md:px-2">היום</span>}</div>
+    <div className="space-y-1">{ap.map(a=>{const has=!!db.sums[a.id],c=db.clients.find(c=>c.id===a.client),tone=patientColor(c?.colorIndex??0);return <div key={a.id} onClick={e=>{e.stopPropagation();setModal({t:'appt',a})}} title={a.status} aria-label={`${cname(a.client)} · ${a.status} · ${a.start}`} className="appointment-chip rounded-lg md:rounded-full min-w-0 px-0.5 md:ps-1 md:pe-1 py-0.5 text-[9px] md:text-xs flex flex-wrap md:flex-nowrap items-center justify-center md:justify-between gap-x-1 border-s-2" style={{backgroundColor:tone.backgroundColor,borderInlineStartColor:tone.color,color:tone.color}}>
+     <span className="flex min-w-0 items-center gap-0.5"><span aria-hidden="true" className={`hidden md:inline-block shrink-0 size-1.5 rounded-full ${statusDot[a.status]||'bg-slate-400'}`}/><bdi dir="ltr" className="shrink-0">{a.start}</bdi><span className="priv truncate hidden md:inline">{cname(a.client)}</span></span><button title="סיכום פגישה" onClick={e=>{e.stopPropagation();setModal({t:'sum',a})}} className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center ${has?'bg-white text-sage-700':'bg-sage-600 text-white'}`}><I n={has?'check':'plus'} s={12}/></button></div>})}</div></div>})}</div></div>}
 
 function ApptModal({db,a,onSave,onDel,onClose,onDirty}){
  const [statusManuallySet,setStatusManuallySet]=useState(false);
@@ -450,25 +468,25 @@ function Sums({db,setModal,cname,setDeletion}){const E={q:'',client:'',month:'',
    <Menu label="פעולות סיכום" items={[['עריכה',()=>setModal({t:'sum',a})],['מחיקה',()=>setDeletion({kind:'summary',id:a.id}),true]]}/></div>})}
   {!rows.length&&<p className="text-slate-400">לא נמצאו סיכומים. נסו לנקות את הסינון, או לחצו על + בפגישה ביומן כדי לכתוב סיכום.</p>}</div>}
 
-function Settings({db,up,setDb,toast,sync,connect,saveDrive,pull,eng,localCopies,unsaved,setCopies,onClose}){const fr=useRef(),[np,setNp]=useState('');
+function Settings({db,up,setDb,toast,sync,connect,saveDrive,pull,eng,localCopies,unsaved,setCopies,onClose}){const fr=useRef(),[keyOpen,setKeyOpen]=useState(false),[keyDraft,setKeyDraft]=useState(db.key||'');
  const [backups,setBackups]=useState(null);
  useEffect(()=>{let on=true;if(sync.s==='ok')eng.listBackups().then(l=>on&&setBackups(l)).catch(()=>on&&setBackups([]));else setBackups(null);return()=>{on=false}},[sync.s]);
  const exp=()=>{const b=new Blob([JSON.stringify(synced(db),null,1)],{type:'application/json'}),a=document.createElement('a'),n=new Date();a.href=URL.createObjectURL(b);a.download=`backup-${iso(n)}-${pad(n.getHours())}${pad(n.getMinutes())}.json`;a.click()};
- const imp=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result),clean=assertClinicData(d);setDb({...clean,clients:assignPatientColors(clean.clients),key:db.key,gcid:DEF_CID,notified:db.notified||{}});toast('הנתונים שוחזרו',false);onClose()}catch(x){alert('קובץ הגיבוי אינו תקין')}};r.readAsText(f)};
+ const imp=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result),clean=assertClinicData(d);setDb({...clean,clients:assignPatientColors(clean.clients),key:clean.key||db.key,gcid:DEF_CID,notified:db.notified||{}});toast('הנתונים שוחזרו',false);onClose()}catch(x){alert('קובץ הגיבוי אינו תקין')}};r.readAsText(f)};
  const busy=sync.s==='connecting'||sync.s==='saving',off=!db.gcid||busy,nothing=sync.s==='ok'&&!unsaved;
  const box={off:['bg-slate-100 text-slate-700','⚪ לא מחובר ל-Drive. היומן נפתח לעריכה רק אחרי חיבור וזיהוי תיקיית הגיבוי.'],connecting:['bg-slate-100 text-slate-700','⏳ מתחבר ל-Drive…'],saving:['bg-slate-100 text-slate-700','⏳ שומר ב-Drive…'],err:['bg-rose-50 text-rose-700','❌ אין חיבור תקין ל-Drive: '+(sync.m||'')+'. העריכות נשמרות כרגע רק בדפדפן.'],conflict:['bg-amber-50 text-amber-800','⚠️ התנגשות בין המכשיר ל-Drive — יש לבחור איזו גרסה להשאיר.'],ok:unsaved?['bg-amber-50 text-amber-800','⏳ ממתין לסנכרון — השינויים נשמרו במכשיר ויישלחו ל-Drive אוטומטית.']:['bg-sage-100 text-sage-700','✅ הכול שמור ב-Drive'+(sync.m?' · עודכן ב-'+sync.m:'')]}[sync.s]||['bg-slate-100 text-slate-700',''];
  const cmp=c=>({cl:(c.clients||[]).filter(x=>!db.clients.some(y=>y.id===x.id)).length,ap:(c.appts||[]).filter(x=>!db.appts.some(y=>y.id===x.id)).length,su:Object.keys(c.sums||{}).filter(k=>JSON.stringify(stable(c.sums[k]))!==JSON.stringify(stable(db.sums[k]))).length});
  const dlCopy=(item,i)=>{const a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(item.data,null,1)],{type:'application/json'}));a.href=u;a.download=`clinic-local-recovery-${i+1}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
  const H3=({children})=><h3 className="text-base font-bold text-sage-700">{children}</h3>;
  const hr='border-t border-sage-100 pt-4 space-y-3';
- return <Modal title="הגדרות וגיבוי" onClose={onClose}><div className="space-y-5">
+ return <Modal title="גיבוי" onClose={onClose}><div className="space-y-5">
   <section className="space-y-3"><H3>סנכרון עם Google Drive</H3>
    <div className={'rounded-2xl p-3 text-sm font-medium '+box[0]}>{box[1]}</div>
    <div className="grid gap-3">
     <div className="space-y-1"><button className={sec+' w-full'} disabled={off||sync.s!=='ok'||nothing} onClick={saveDrive}>שמירה ל-Drive עכשיו</button><p className="text-xs text-slate-500">{nothing?'אין שינויים לשמירה: מה שמוצג באתר כבר זהה לקובץ ב-Drive.':'שולחת את מה שמוצג עכשיו באתר אל Drive. הגרסה שהייתה שם נשמרת תחילה כגיבוי.'}</p></div>
     <div className="space-y-1"><button className={pri+' w-full'} disabled={off} onClick={pull}>טעינה מ-Drive</button><p className="text-xs text-slate-500">טוענת מחדש את הקובץ מ-Drive. אם גם המכשיר וגם Drive השתנו, תוצג בחירה ושתי הגרסאות יישמרו.</p></div>
    </div>
-   <details className="text-xs text-slate-500"><summary className="cursor-pointer">פרטים נוספים</summary><p className="mt-1">שינויים ביומן נשמרים ב-Drive אוטומטית. קובץ חדש נוצר רק אם לא נמצא קובץ קיים. מפתח Gemini והסיסמה אינם נשלחים ל-Drive.</p></details>
+   <details className="text-xs text-slate-500"><summary className="cursor-pointer">פרטים נוספים</summary><p className="mt-1">שינויים ביומן נשמרים ב-Drive אוטומטית. קובץ חדש נוצר רק אם לא נמצא קובץ קיים. מפתח Gemini נשמר כחלק מנתוני הגיבוי ב-Drive. אין לשתף את קובץ הגיבוי עם אחרים.</p></details>
    <div className="rounded-2xl bg-sage-50 p-3 space-y-2"><div className="text-sm font-medium text-sage-700">גיבויים ב-Drive (עד 5 אחרונים)</div>
     {backups===null?<p className="text-xs text-slate-500">{sync.s==='ok'?'טוען…':'הגיבויים יוצגו אחרי החיבור ל-Drive.'}</p>:backups.length===0?<p className="text-xs text-slate-500">אין עדיין גיבויים. גיבוי נוצר לפני כל שמירה שמחליפה גרסה ב-Drive.</p>:backups.map(b=><div key={b.id} className="flex items-center justify-between gap-2 text-xs text-slate-600"><span>גיבוי מ-{new Date(b.createdTime).toLocaleString('he-IL')}</span><button className={sec+' !py-1 text-sm'} disabled={sync.s!=='ok'} onClick={()=>confirm('לשחזר את הגיבוי? הגרסה הנוכחית ב-Drive תישמר תחילה כגיבוי.')&&eng.restoreBackup(b.id).then(()=>toast('הגיבוי שוחזר',false)).catch(e=>toast('השחזור נכשל: '+(e.message||''),false))}>שחזור</button></div>)}
     <p className="text-xs text-slate-500">לפני כל שמירה ב-Drive נשמר עותק של הגרסה שמוחלפת. נשמרים עד 5 גיבויים מתגלגלים, והישן ביותר עובר לסל רק אחרי שגיבוי חדש אומת. בנוסף נשמר עותק שבועי למשך חודש בתיקייה הפנימית "גיבויים שבועיים".</p></div>
@@ -483,12 +501,22 @@ function Settings({db,up,setDb,toast,sync,connect,saveDrive,pull,eng,localCopies
     {extra?<div className="text-xs text-amber-800">⚠️ בעותק יש {c.cl} מטופלים, {c.ap} פגישות ו-{c.su} סיכומים שאינם קיימים או שונים בנתונים הנוכחיים. כדאי להוריד לפני מחיקה.</div>:<div className="text-xs text-sage-700">✓ כל מה שבעותק קיים כבר בנתונים הנוכחיים. אפשר למחוק.</div>}
     <div className="flex gap-2"><button className={sec+' !py-1 text-sm'} onClick={()=>dlCopy(item,i)}>הורדה</button><button className={btn+'bg-rose-50 text-rose-600 !py-1 text-sm'} onClick={()=>(!extra||confirm('בעותק יש נתונים שאינם קיימים בנתונים הנוכחיים. למחוק בכל זאת?'))&&setCopies(localCopies.filter((_,k)=>k!==i))}>מחיקה</button></div></div>})}
    {localCopies.length>1&&<button className={btn+'bg-rose-50 text-rose-600 !py-1 text-sm'} onClick={()=>confirm('למחוק את כל עותקי הביטחון?')&&setCopies([])}>מחיקת כל העותקים</button>}</section>
-  <section className={hr}><H3>עוזר Gemini</H3>
-   <div><label className="text-sm font-medium">מפתח Gemini API (נשמר בדפדפן בלבד)</label><input type="password" dir="ltr" className={inp} value={db.key} onChange={e=>up({key:e.target.value.trim()})} placeholder="AIza…"/></div></section>
-  <section className={hr}><H3>סיסמה</H3>
-   <div className="flex gap-2"><input type="password" className={inp} placeholder="סיסמה חדשה לכניסה" value={np} onChange={e=>setNp(e.target.value)}/><button className={sec+' shrink-0'} disabled={np.length<4} onClick={async()=>{try{localStorage.setItem('tp_pw',await H(np))}catch(e){}setNp('');toast('הסיסמה עודכנה',false)}}>עדכון סיסמה</button></div>
-   <p className="text-xs text-slate-500">הסיסמה נשמרת בדפדפן הזה בלבד ואינה נשלחת ל-Drive.</p></section>
+  <section className={hr}><H3>עוזר Gemini</H3><button className={sec+' w-full'} onClick={()=>{setKeyDraft(db.key||'');setKeyOpen(true)}}>הזנת מפתח API</button><p className="text-xs text-slate-500">המפתח נשמר בהגדרות האתר ונכלל בגיבוי ל-Drive ובקובץ הייצוא.</p></section>
+  {keyOpen&&<div className="clinic-modal fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/40 p-4"><div className="soft bg-white rounded-3xl p-5 w-full max-w-md space-y-3"><div className="flex justify-between items-center"><h3 className="font-bold text-slate-700">מפתח Gemini API</h3><button className="p-2" onClick={()=>setKeyOpen(false)}><I n="x"/></button></div><input type="password" dir="ltr" autoComplete="off" className={inp} value={keyDraft} onChange={e=>setKeyDraft(e.target.value)} placeholder="AIza…"/><div className="flex gap-2"><button className={pri+' flex-1'} onClick={()=>{up({key:keyDraft.trim()});setKeyOpen(false);toast('מפתח Gemini נשמר',false)}}>שמירה</button><button className={sec} onClick={()=>setKeyOpen(false)}>ביטול</button></div></div></div>}
+
  </div></Modal>}
+
+function DisplaySettings({db,up,onClose}){
+ const p={theme:'light',view:'month',dayHeight:'square',...(db.prefs||{})},[np,setNp]=useState('');
+ const change=(k,v)=>up({prefs:{...p,[k]:v}});
+ const updatePassword=async()=>{if(np.length<4)return;try{localStorage.setItem('tp_pw',await H(np));setNp('');alert('סיסמת הכניסה עודכנה במכשיר זה.')}catch(e){alert('לא ניתן לעדכן את הסיסמה.')}};
+ return <Modal title="הגדרות תצוגה" onClose={onClose}><div className="space-y-5">
+  <section className="space-y-2"><h3 className="font-bold text-sage-700">תצוגה</h3><label className="flex items-center justify-between gap-3"><span>מצב בהיר / כהה</span><select className={inp} value={p.theme} onChange={e=>change('theme',e.target.value)}><option value="light">בהיר</option><option value="dark">כהה</option></select></label>
+   <label className="flex items-center justify-between gap-3"><span>תצוגת יומן</span><select className={inp} value={p.view} onChange={e=>change('view',e.target.value)}><option value="month">חודש</option><option value="week">שבוע</option></select></label>
+   <label className="flex items-center justify-between gap-3"><span>גובה חלוניות היום</span><select className={inp} value={p.dayHeight} onChange={e=>change('dayHeight',e.target.value)}><option value="square">מרובע</option><option value="compact">צר / שורה נמוכה</option></select></label>
+  </section><section className="border-t border-sage-100 pt-4 space-y-2"><h3 className="font-bold text-sage-700">שינוי סיסמה</h3><input type="password" autoComplete="new-password" className={inp} placeholder="סיסמה חדשה (לפחות 4 תווים)" value={np} onChange={e=>setNp(e.target.value)}/><button className={pri+' w-full'} disabled={np.length<4} onClick={updatePassword}>עדכון סיסמה</button><p className="text-xs text-slate-500">הסיסמה נשמרת בדפדפן ואינה נשלחת ל-Drive.</p></section>
+ </div></Modal>
+}
 
 ReactDOM.createRoot(document.getElementById('root')).render(<Gate/>);
 </script>

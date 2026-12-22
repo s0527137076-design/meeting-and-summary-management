@@ -50,7 +50,7 @@
       : record(x) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, stable(x[k])]))
       : x;
   }
-  function synced(d) { const { key, gcid, notified, ts, driveWrite, ...data } = d; return data; }
+  function synced(d) { const { gcid, notified, ts, driveWrite, ...data } = d; return data; }
   const signature = d => JSON.stringify(stable(synced(d)));
   const isEmpty = d => !((d.clients || []).length || (d.appts || []).length || Object.keys(d.sums || {}).length);
   const uid = () => (typeof crypto !== 'undefined' && crypto.randomUUID)
