@@ -300,7 +300,9 @@ function Cal({db,month,setMonth,setModal,cname}){
      <button title="סיכום פגישה" onClick={e=>{e.stopPropagation();setModal({t:'sum',a})}} className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center ${has?'bg-white text-sage-700':'bg-sage-600 text-white'}`}><I n={has?'check':'plus'} s={12}/></button></div>})}</div></div>})}</div></div>}
 
 function ApptModal({db,a,onSave,onDel,onClose,onDirty}){
- const [f,setF]=useState(a),[q,setQ]=useState(''),s=(k,v)=>{const next={...f,[k]:v};setF(next);onDirty(Object.keys(next).some(key=>next[key]!==a[key]))};
+ const [statusManuallySet,setStatusManuallySet]=useState(false);
+ const [f,setF]=useState(()=>a.id?a:{...a,status:new Date(`${a.date}T${a.start}:00`)<=new Date()?'התקיים':'מתוכנן'}),[q,setQ]=useState('');
+ const s=(k,v)=>{const next={...f,[k]:v};if(!f.id&&!statusManuallySet&&(k==='date'||k==='start')){const date=k==='date'?v:f.date,start=k==='start'?v:f.start;next.status=new Date(`${date}T${start}:00`)<=new Date()?'התקיים':'מתוכנן'}if(k==='status')setStatusManuallySet(true);setF(next);onDirty(Object.keys(next).some(key=>next[key]!==a[key]))};
  const list=db.clients.filter(c=>c.name.includes(q));
  const validDate=s=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const[y,m,d]=s.split('-').map(Number),dt=new Date(y,m-1,d);return dt.getFullYear()===y&&dt.getMonth()===m-1&&dt.getDate()===d};
  const validTime=s=>/^\d{2}:\d{2}$/.test(s)&&+s.slice(0,2)<24&&+s.slice(3)<60;
